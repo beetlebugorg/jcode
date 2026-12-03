@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# The web routes of the daemon as a process: the page and its headers,
+# the redirect to localhost, the one-time code, the Origin check, and a
+# full passkey sign-in with Ed25519 (when ztcl has ztcl::crypto), then
+# the API with the session cookie and the CSRF token.
+
+set ::have(crypto) [expr {![catch {package require ztcl::crypto}]}]
+set ::wst [tmpdir wstate]
+set ::wlog $::wst.log
+set ::wpid [exec $::ztcl --allow file,channels,exec,socket,clock,event,thread,meter \
+    --exec-env PATH=/usr/bin:/bin --tclsh [file join $root main.tcl] serve --state $::wst --port 0 >& $::wlog &]
+waitFor [list file exists [file join $::wst port]] 20000
+after 200
+set ::wport [string trim [harness::u::slurp [file join $::wst port]]]
+regexp {one-time code for the first passkey: (\S+)} [harness::u::slurp $::wlog] -> ::wcode
+set ::O http://localhost:$::wport
+
+# A request. Gives {status headers body}.
+proc req {method path {headers {}} {body ""}} {
+    set ch [socket 127.0.0.1 $::wport]
+    fconfigure $ch -translation binary
+    set h [dict merge [list Host localhost:$::wport] $headers]
+    set r "$method $path HTTP/1.1\r\nConnection: close\r\nContent-Length: [string length $body]\r\n"
+    foreach {k v} $h { append r "$k: $v\r\n" }
+    puts -nonewline $ch "$r\r\n$body"
+    flush $ch
+    set d [read $ch]
+    close $ch
+    set i [string first "\r\n\r\n" $d]
+    set head [string range $d 0 $i]
+    list [lindex [split $d " "] 1] $head [string range $d [expr {$i + 4}] end]
+}
+proc postj {path body {extra {}}} { req POST $path [list Origin $::O Content-Type application/json {*}$extra] $body }
+
+test web-1 {the page has a strict CSP, and 127.0.0.1 gets a redirect to localhost} -body {
+    lassign [req GET /] s h
+    lassign [req GET / [list Host 127.0.0.1:$::wport]] s2 h2
+    list $s [regexp {Content-Security-Policy: default-src 'none'; script-src 'self'} $h] $s2 [regexp "Location: http://localhost:$::wport/" $h2]
+} -result {200 1 302 1}
+
+test web-2 {a POST of the sign-in with no Origin or another Origin is refused} -body {
+    list [lindex [req POST /auth/login/begin {} {}] 0] [lindex [req POST /auth/login/begin {Origin http://evil.example} {}] 0]
+} -result {403 403}
+
+test web-3 {a wrong one-time code is refused, and 5 wrong codes end the code} -body {
+    set out {}
+    for {set i 0} {$i < 5} {incr i} { lappend out [lindex [postj /auth/register/begin {{"code":"nope"}}] 2] }
+    lappend out [lindex [postj /auth/register/begin "{\"code\":\"$::wcode\"}"] 2]
+    list [lindex $out 0] [lindex $out 5]
+} -result {{{"error":"a wrong one-time code"}} {{"error":"no one-time code is valid: restart the daemon for a new one"}}}
+
+test web-4 {no passkey: no sign-in, and the API refuses the page} -body {
+    list [lindex [postj /auth/login/begin {}] 2] [lindex [req GET /api/agents] 0]
+} -result {{{"error":"no passkey is registered"}} 401}
+
+# A new daemon gives a new code.
+exec kill $::wpid
+after 300
+file delete [file join $::wst port]
+set ::wpid [exec $::ztcl --allow file,channels,exec,socket,clock,event,thread,meter \
+    --exec-env PATH=/usr/bin:/bin --tclsh [file join $root main.tcl] serve --state $::wst --port $::wport >& $::wlog &]
+waitFor [list file exists [file join $::wst port]] 20000
+after 200
+regexp {one-time code for the first passkey: (\S+)} [harness::u::slurp $::wlog] -> ::wcode
+
+set seed [string repeat \x2a 32]
+set credId [string repeat \x09 20]
+proc cd64 {type challenge} {
+    harness::u::b64url [harness::u::jo type [harness::u::js $type] challenge [harness::u::js $challenge] origin [harness::u::js $::O]]
+}
+
+test web-5 {register an Ed25519 passkey with the code, sign in, and use the API with the cookie and the CSRF token} -constraints crypto -body {
+    set o [harness::u::parse [lindex [postj /auth/register/begin "{\"code\":\"$::wcode\"}"] 2]]
+    set ch [dict get $o challenge]
+    set key [list m [list {i 1} {i 1} {i 3} {i -8} {i -1} {i 6} {i -2} [list b [ztcl::crypto pubkey ed25519 $seed]]]]
+    set ad [harness::sig::sha256 localhost][binary format cuIu 0x45 0][string repeat \x00 16][binary format Su 20]$credId[harness::cbor::encode $key]
+    set att [harness::u::b64url [harness::cbor::encode [list m [list {t fmt} {t none} {t attStmt} {m {}} {t authData} [list b $ad]]]]]
+    set fin [lindex [postj /auth/register/finish [harness::u::jo clientDataJSON [harness::u::js [cd64 webauthn.create $ch]] attestationObject [harness::u::js $att]]] 2]
+    set again [lindex [postj /auth/register/begin "{\"code\":\"$::wcode\"}"] 2]
+    set o [harness::u::parse [lindex [postj /auth/login/begin {}] 2]]
+    set cd [cd64 webauthn.get [dict get $o challenge]]
+    set ad [harness::sig::sha256 localhost][binary format cuIu 0x05 1]
+    set sig [ztcl::crypto sign ed25519 $seed $ad[harness::sig::sha256 [harness::u::unb64url $cd]]]
+    lassign [postj /auth/login/finish [harness::u::jo id [harness::u::js [harness::u::b64url $credId]] clientDataJSON [harness::u::js $cd] \
+        authenticatorData [harness::u::js [harness::u::b64url $ad]] signature [harness::u::js [harness::u::b64url $sig]]]] s h b
+    regexp {Set-Cookie: (sid=[0-9a-f]+); HttpOnly; SameSite=Strict} $h -> ::cookie
+    set ::csrf [dict get [harness::u::parse $b] csrf]
+    set list [lindex [req GET /api/agents [list Cookie $::cookie]] 0]
+    set noCsrf [lindex [req POST /api/agents [list Cookie $::cookie Origin $::O] {{}}] 0]
+    set badOrigin [lindex [req POST /api/agents [list Cookie $::cookie Origin http://evil.example X-CSRF $::csrf] {{}}] 0]
+    set ok [lindex [req POST /api/agents [list Cookie $::cookie Origin $::O X-CSRF $::csrf] {{"dir":"/nonexistent","model":"fake:x","brief":"b","level":"none"}}] 2]
+    list $fin $again $s [string length $::cookie] $list $noCsrf $badOrigin $ok
+} -result {{{"ok":true}} {{"error":"no one-time code is valid: restart the daemon for a new one"}} 200 68 200 403 403 {{"error":"no folder /nonexistent"}}}
+
+test web-6 {a replay of the same sign-in is refused} -constraints crypto -body {
+    lindex [postj /auth/login/finish {{"id":"x","clientDataJSON":"x","authenticatorData":"x","signature":"x"}}] 2
+} -result {{"error":"no challenge: begin again"}}
+
+catch {exec kill $::wpid}

@@ -5,7 +5,7 @@
 # each other command is one call of the API of the daemon.
 
 set here [file dirname [file normalize [info script]]]
-foreach f {name util paths isolate tools provider agent http daemon web cli tui} {
+foreach f {name util paths isolate tools provider agent http daemon cbor sig webauthn web cli tui} {
     source [file join $here lib $f.tcl]
 }
 
