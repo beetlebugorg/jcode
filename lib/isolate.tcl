@@ -42,7 +42,7 @@ namespace eval jcode::isolate {
     # process gives an error with the reason.
     variable sh ""
     foreach p {/bin/sh {C:/Program Files/Git/bin/sh.exe} {C:/Program Files/Git/usr/bin/sh.exe}} {
-        if {$sh eq "" && [file executable $p]} { set sh $p }
+        if {$sh eq "" && ([file executable $p] || ($::tcl_platform(platform) eq "windows" && [file isfile $p]))} { set sh $p }
     }
     # The setup of a guest: /bin as a tmpfs with busybox and its applets.
     # The shell of the command is root in the guest.

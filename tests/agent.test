@@ -227,7 +227,7 @@ test agent-20 {the CLI: sizes, a cut at a word end, and the cost table} -body {
 |---:|---:|---:|---:|---:|
 | 3 | 2 min 5 s | 1 min 1 s | 4 s | 30 s |}}
 
-test agent-21 {a state folder of version 0 loads: a running agent goes on, and a broken one is skipped} -body {
+test agent-21 {a state folder of version 0 loads: a running agent goes on, and a broken one is skipped} -constraints coroutine -body {
     set st0 [tmpdir state0]
     set m [fake {[]}]
     file mkdir $st0/agents/a1 $st0/agents/a2
