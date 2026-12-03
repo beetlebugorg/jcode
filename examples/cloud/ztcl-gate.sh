@@ -67,11 +67,14 @@ echo "cpus $(nproc), memory $(free -g | awk '/Mem/{print $2}') GB, disk $(df -h 
 
 id gate > /dev/null 2>&1 || useradd -m gate
 mkdir -p /var/zcache
-chown -R gate: . /var/zcache $GX/rustup
+# /root is closed to other users: the gate runs in a copy of the tree.
+TOP=$PWD
+rm -rf /home/gate/tree && cp -a . /home/gate/tree
+chown -R gate: /home/gate/tree /var/zcache $GX/rustup
 set +e
 PATHG=$GX/zig:$GX/node/bin:$GX/bin:$GX/chrome:$GX/cargo/bin:/usr/local/bin:/usr/bin:/bin
 runuser -u gate -- env HOME=/home/gate PATH=$PATHG RUSTUP_HOME=$GX/rustup CARGO_HOME=/home/gate/.cargo \
-    ZIG_GLOBAL_CACHE_DIR=/var/zcache/global CHROME=$GX/chrome/chrome sh -c '
+    ZIG_GLOBAL_CACHE_DIR=/var/zcache/global CHROME=$GX/chrome/chrome sh -c 'cd /home/gate/tree
     s=$(date +%s)
     zig build > build.log 2>&1 || { tail -30 build.log; exit 1; }
     echo "== build: $(( $(date +%s) - s )) s"
@@ -79,5 +82,6 @@ runuser -u gate -- env HOME=/home/gate PATH=$PATHG RUSTUP_HOME=$GX/rustup CARGO_
     zig-out/bin/tclsh tools/gate.tcl --logs gate-logs --cap none --python '$GX'/venv/bin/python --chrome '$GX'/chrome/chrome '"${GATE_ARGS:-}"'
 '
 r=$?
+rm -rf "$TOP/gate-logs" && cp -a /home/gate/tree/gate-logs "$TOP/gate-logs" 2>/dev/null
 step "gate (exit $r)"
 exit $r
