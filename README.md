@@ -19,18 +19,43 @@ bin/run wait a1
 | Command | What it does |
 |---|---|
 | `serve [--port N]` | Runs the daemon on 127.0.0.1 (port 7717 by default). It prints the URL and the one-time code of the first passkey. |
-| `start --dir D --model M --brief FILE` | Starts an agent and prints its id. Options: `--isolation none\|process\|vm`, `--net`, `--run off\|all\|WORD,WORD`, `--max-turns N`, `--max-tokens N`, `--max-out N`. |
-| `list` | One line for each agent: the id, the state, the isolation level, the turns, the tokens, the model, the folder, and the question or the reason. |
-| `send ID TEXT...` | Sends a message to the agent. `-` as TEXT reads the standard input. It answers a question of the agent. |
-| `read ID [--since N] [--full]` | Prints the transcript entries after N, one line each: `N KIND: TEXT`. `--full` prints the full text. |
-| `wait ID [--timeout S]` | Waits until the agent needs input or ends, and prints its line. |
+| `start --dir D --model M --brief FILE` | Starts an agent and prints its id. Options: `--isolation none\|process\|vm`, `--net`, `--run off\|all\|WORD,WORD`, `--max-turns N`, `--max-tokens N`, `--max-out N`, `--idle-timeout S` (a command with no output for S seconds gets a kill; 300 by default, 0 for none), `--exec-timeout S` (the time of one command; 1800 by default), `--mem SIZE` (the memory of the commands at the level `process`, such as `4G`), `--write PATH` (one more writable path; more than once), `--env K=V` (a variable for the commands; more than once), `--check NAME=COMMAND` (a trusted check; more than once), and `--clone URL\|PATH --branch NAME [--seed-cache DIR]`. |
+| `list` | One line for each agent: the id, the state, the isolation level, the turns, the tokens, the USD, the model, the folder, and the question or the reason, cut at a word end. |
+| `send ID TEXT...` | Sends a message to the agent. `-` as TEXT reads the standard input. It answers a question of the agent, and makes a `done`, `stalled`, or `failed` agent go on. |
+| `read ID [--since N] [--full] [--json]` | Prints the transcript entries after N, one line each: `N KIND: TEXT`. `--full` prints the full text. `--json` prints the JSON of the API. |
+| `tail ID [--since N]` | Follows the transcript until the agent is `capped` or `stopped`. |
+| `ask ID` | Prints the full question of the agent. |
+| `wait ID [--timeout S]` | Waits until the agent is not `running`, and prints its line. |
+| `interrupt ID` | Kills the command that the agent runs now, with its process group. The tool result says "stopped by the coordinator", and the agent goes on. |
+| `cost ID` | Prints a Markdown table for a PR body: the four token counts, the USD of each, the model calls, the wall time, the time in model calls, and the time in tools. |
+| `diff ID` | Prints the changes of the agent against its start commit (`--clone`), or against the first commit. |
 | `stop ID` | Stops the agent and the command that it runs. |
 | `tui` | The terminal client. |
 | `gui` | The window client in ztk (`ZTK` names the runner). |
 
 Each command takes `--state DIR`. The default state folder is `~/.local/state/roost`.
 
-The states of an agent: `running`, `waiting` (it ended its turn, it asks a question, a model call failed, or the daemon restarted), `stopped`, and `ended` (a cap or a fault).
+The states of an agent:
+
+| State | Meaning | `send` |
+|---|---|---|
+| `running` | The loop works. | The text goes with the next tool results. |
+| `asks` | The agent called `ask_coordinator`. `ask ID` prints the question. | The text is the answer. |
+| `done` | The agent called `finish`. Its report is the last transcript entry. | The agent goes on. |
+| `stalled` | Four replies in a row had no tool call. | The agent goes on. |
+| `failed` | A model call failed after its retries, or the loop had a fault. The reason has the error. | The call runs again. |
+| `capped` | The cap of turns or tokens is reached. | Refused. |
+| `stopped` | By `stop`. | Refused. |
+
+A reply with no tool call (an empty reply, a tool call written as text, or text only) gets a note to the model, and the agent goes on. A model call that fails with throttling, a server error, or a network error is tried again up to 5 times, with a wait of 2 s, then twice as long each time.
+
+`serve` after a restart goes on with each `running` agent from its saved messages. A tool call that was in flight gets the result "interrupted by a restart of the daemon": its effects can be there in part. An agent in another state waits for `send`, as before.
+
+`--clone` makes the work folder `--dir` as a clone (not a git worktree) on the new branch `--branch`, and records the start commit for `diff`. `--seed-cache DIR` copies DIR into the clone. A work folder that is a git worktree has its git folders outside it: at the level `process` or `vm`, `start` fails with the reason, unless `--write` gives each of them.
+
+A check (`--check unit='zig build test'`) runs on the host, outside the sandbox, in the work folder, with the idle and time limits of the agent. The agent gets the tool `check NAME` and sees only the output. No text of the agent goes to the command line.
+
+`config.json` sets `prices`: for each model id, the USD of 1M tokens of `in`, `out`, `cache_read`, and `cache_write`. The default has `us.amazon.ergo-1.0`: 1.10, 3.30, 0.033, and 1.375.
 
 ## Models
 
@@ -38,7 +63,7 @@ A model id goes to AWS Bedrock through the Converse API. With `ztcl::crypto hmac
 
 ## The tools of an agent
 
-`read_file`, `write_file`, `edit_file`, `list_files`, `search`, `run` (only with `--run`), and `ask_coordinator`. Each path is relative to the work folder, and the file tools refuse each path outside it, also through a symbolic link.
+`read_file`, `write_file`, `edit_file`, `list_files`, `search`, `run` (only with `--run`), `check` (only with `--check`), `finish`, and `ask_coordinator`. Each path is relative to the work folder, and the file tools refuse each path outside it, also through a symbolic link.
 
 ## Isolation
 
@@ -47,8 +72,8 @@ The level applies to the `run` tool. The model calls run in the daemon.
 | Level | What it protects against |
 |---|---|
 | `none` | Nothing. The command runs with `exec` and has the full power of the user. It can read and change each file of the user and reach the network. |
-| `process` | A command can change only the work folder, has no TCP network unless `--net`, and has a memory limit (`THREAD_MEM` of `bin/run`, 1 GiB by default) and the process limits of the cgroup. It can still read the files of the user, send UDP (such as DNS), and ask a service of the user session over a UNIX socket to act for it. |
-| `vm` | A command runs in a new Linux guest of `ztcl::vm` for each call, with the work folder at `/work` and a network only with `--net`. It needs KVM and the guest image `ztcl-guest`. |
+| `process` | A command can change only the work folder and the paths of `--write`, has no network unless `--net`, and has the memory limit of `--mem` (`mem` of `config.json`; at most `THREAD_MEM` of `bin/run`, 16 GiB by default) and the process limits of the cgroup. It can still read the files of the user. With ztcl 1.0.0-beta.7, it can also reach a service of the user session over a UNIX socket, and it has no loopback interface; later builds close the first and give a private loopback. An agent holds a process thread only while it runs: `bin/run` asks for 64 with `--threads-process` when the runner has the flag, and beta.7 has a fixed limit of 8. |
+| `vm` | A command runs in a new Linux guest of `ztcl::vm` for each call, with the work folder at `/mnt/share` and a network only with `--net`. It needs KVM and the guest image `ztcl-guest`. |
 
 The default level is `process` (`isolation` in `config.json`). A level that the host cannot give makes `start` fail with the reason. The daemon never falls back to a weaker level.
 
