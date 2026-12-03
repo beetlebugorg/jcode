@@ -313,7 +313,11 @@ proc jcode::cli::run {plan {stdin ""}} {
                     if {[dict exists $o script]} { dict set o script [file normalize [dict get $o script]] }
                     if {[dict exists $plan env]} { dict set o env [Pairs [dict get $plan env]] }
                     if {[dict exists $plan save-cache]} { dict set o save [Pairs [dict get $plan save-cache]] }
-                    exit [jcode::cloud::runCmd $o [file normalize [dict get $plan out]]]
+                    if {[catch {jcode::cloud::runCmd $o [file normalize [dict get $plan out]]} code]} {
+                        puts stderr "jcode: [jcode::cloud::Redact $code]"
+                        exit 1
+                    }
+                    exit $code
                 }
                 default { error "use: $::jcode::NAME cloud ls | reap | run" }
             }

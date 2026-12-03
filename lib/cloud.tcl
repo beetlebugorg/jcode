@@ -201,8 +201,17 @@ proc jcode::cloud::runCmd {o out} {
     set code ""
     try {
         while 1 {
-            set done [get $store $p/end $out/.end]
-            if {[get $store $p/log.txt $out/log.txt]} {
+            # A failed poll (the network, a full disk) is tried again: the
+            # instance runs on, and a stop here loses the run.
+            if {[catch {
+                set done [get $store $p/end $out/.end]
+                set got [get $store $p/log.txt $out/log.txt]
+            } e]} {
+                puts stderr "jcode: a poll failed, tried again in 30 s: [jcode::u::line [Redact $e] 200]"
+                after 30000
+                continue
+            }
+            if {$got} {
                 set text [jcode::u::slurpAny $out/log.txt]
                 if {[string length $text] > $shown} {
                     puts -nonewline [string range $text $shown end]
