@@ -159,16 +159,20 @@ try {
   const { sessionId: s } = await page();
   await cdp("WebAuthn.enable", {}, s);
   const { authenticatorId } = await cdp("WebAuthn.addVirtualAuthenticator", {
-    options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    options: { protocol: "ctap2", transport: process.env.JCODE_AUTH_TRANSPORT || "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
   }, s);
   await go(s, origin + "/");
   check("the page loads and shows the first registration", await until(s, `!document.getElementById("register").hidden`));
 
   // A wrong code first, then the right one.
-  const wrong = await js(s, `document.getElementById("code").value = "nope"; await register(); return document.getElementById("authMsg").textContent`);
+  const wrong = await js(s, `document.getElementById("code").value = "nope"; await register(); return document.getElementById("codeErr").textContent`);
   check("a wrong one-time code is refused", /wrong one-time code/.test(wrong), wrong);
   const reg = await js(s, `document.getElementById("code").value = ${JSON.stringify(code)}; await register(); return document.getElementById("authMsg").textContent`);
   check("the first passkey is added with the code", /passkey is added/.test(reg), reg);
+  const opts = await js(s, `const o = await post("/auth/login/begin"); return [o.hints, o.timeout]`).catch((e) => String(e));
+  check("the sign-in asks for the phone first and waits 5 min", JSON.stringify(opts) === '[["hybrid"],300000]', JSON.stringify(opts));
+  const fail = await js(s, `const g = navigator.credentials.get; navigator.credentials.get = async () => { throw new DOMException("The operation either timed out or was not allowed.", "NotAllowedError") }; await login(); navigator.credentials.get = g; return document.getElementById("authMsg").textContent`);
+  check("a failed sign-in names the step and the reason", /^Failed at the passkey .*NotAllowedError/.test(fail), fail);
   const creds = await cdp("WebAuthn.getCredentials", { authenticatorId }, s);
   check("the authenticator holds one resident ES256 key", creds.credentials.length === 1 && creds.credentials[0].isResidentCredential, JSON.stringify(creds));
 

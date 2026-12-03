@@ -35,8 +35,16 @@ async function post(path, body) {
 }
 
 async function state() {
-  const s = await (await fetch("/auth/state")).json();
+  let s;
+  try {
+    s = await (await fetch("/auth/state")).json();
+  } catch (e) {
+    $("loading").textContent = "The daemon does not answer. Start it with jcode serve, then load this page again.";
+    return;
+  }
+  $("loading").hidden = true;
   $("title").textContent = s.name;
+  $("product").textContent = s.name;
   document.title = s.name;
   if (s.signedIn) {
     csrf = s.csrf;
@@ -46,74 +54,177 @@ async function state() {
     loadAgents();
     return;
   }
+  $("app").hidden = true;
+  $("logout").hidden = true;
   $("signin").hidden = false;
   $("missing").hidden = !s.missing;
   $("missing").textContent = s.missing ? "Sign-in is off: " + s.missing : "";
+  // The steps in the order of use: add a passkey, then sign in. With no
+  // passkey, the sign-in waits; with one, the sign-in is the only step.
   $("register").hidden = s.registered;
-  $("login").hidden = !s.registered;
+  $("login").hidden = false;
+  $("doLogin").disabled = !s.registered;
+  $("doLogin").className = s.registered ? "primary" : "";
+  $("doRegister").className = s.registered ? "" : "primary";
+}
+
+// The text of a failure: the step and the reason. A browser error has a
+// name (NotAllowedError: the person cancelled, or the time ran out).
+function failText(step, e) {
+  const why = e && e.name && e.name !== "Error" ? e.name + ": " + e.message : (e && e.message) || String(e);
+  return "Failed at " + step + ": " + why;
+}
+
+// Runs the step STEP; a failure names the step.
+async function step(name, f) {
+  try {
+    return await f();
+  } catch (e) {
+    const err = new Error(failText(name, e));
+    err.step = name;
+    throw err;
+  }
+}
+
+function say(text, kind) {
+  $("authMsg").textContent = text;
+  $("authMsg").className = "msg" + (kind ? " " + kind : "");
+}
+
+// The spinner while the browser dialog is open: the QR code for the phone.
+function busy(on, text) {
+  $("busy").hidden = !on;
+  if (text) $("busyText").textContent = text;
+  $("doRegister").disabled = on;
+  $("doLogin").disabled = on || $("register").hidden === false && $("doLogin").className !== "primary";
 }
 
 async function register() {
+  $("codeErr").textContent = "";
+  $("code").removeAttribute("aria-invalid");
+  say("");
   try {
-    const o = await post("/auth/register/begin", { code: $("code").value });
+    const o = await step("the start (the server)", () => post("/auth/register/begin", { code: $("code").value }));
     o.challenge = b64u.dec(o.challenge);
     o.user.id = b64u.dec(o.user.id);
     o.excludeCredentials = o.excludeCredentials.map((c) => ({ ...c, id: b64u.dec(c.id) }));
-    const cred = await navigator.credentials.create({ publicKey: o });
-    await post("/auth/register/finish", {
+    busy(true, "Scan the QR code with your phone, or use this computer.");
+    const cred = await step("the passkey (the browser or the phone)", () => navigator.credentials.create({ publicKey: o }));
+    if (!cred) throw new Error("Failed at the passkey (the browser or the phone): the browser gave no passkey");
+    busy(true, "Checking the passkey…");
+    await step("the check (the server)", () => post("/auth/register/finish", {
       clientDataJSON: b64u.enc(cred.response.clientDataJSON),
       attestationObject: b64u.enc(cred.response.attestationObject),
-    });
-    $("authMsg").textContent = "The passkey is added. Sign in with it.";
-    state();
+    }));
+    busy(false);
+    await state();
+    say("The passkey is added. Sign in with it.", "ok");
   } catch (e) {
-    $("authMsg").textContent = "Failed: " + e.message;
+    busy(false);
+    const text = e.message.startsWith("Failed") ? e.message : "Failed: " + e.message;
+    if (/one-time code/.test(text)) {
+      $("codeErr").textContent = /wrong/.test(text) ? "This is a wrong one-time code. Type the code of the terminal of the daemon." : text.replace(/^Failed at [^:]*: /, "");
+      $("code").setAttribute("aria-invalid", "true");
+      $("code").focus();
+    } else {
+      say(text, "bad");
+    }
   }
 }
 
 async function login() {
+  say("");
   try {
-    const o = await post("/auth/login/begin");
+    const o = await step("the start (the server)", () => post("/auth/login/begin"));
     o.challenge = b64u.dec(o.challenge);
     o.allowCredentials = o.allowCredentials.map((c) => ({ ...c, id: b64u.dec(c.id) }));
-    const a = await navigator.credentials.get({ publicKey: o });
-    await post("/auth/login/finish", {
+    busy(true, "Scan the QR code with your phone, or use this computer.");
+    const a = await step("the passkey (the browser or the phone)", () => navigator.credentials.get({ publicKey: o }));
+    if (!a) throw new Error("Failed at the passkey (the browser or the phone): the browser gave no passkey");
+    busy(true, "Checking the passkey…");
+    await step("the check (the server)", () => post("/auth/login/finish", {
       id: b64u.enc(a.rawId),
       clientDataJSON: b64u.enc(a.response.clientDataJSON),
       authenticatorData: b64u.enc(a.response.authenticatorData),
       signature: b64u.enc(a.response.signature),
-    });
+    }));
+    busy(false);
+    say("");
     state();
   } catch (e) {
-    $("authMsg").textContent = "Failed: " + e.message;
+    busy(false);
+    say(e.message.startsWith("Failed") ? e.message : "Failed: " + e.message, "bad");
   }
 }
 
+// "12 min", "3 h", or "2 d" since the time T (ms).
+function age(t) {
+  const m = Math.max(0, Math.round((Date.now() - t) / 60000));
+  if (m < 60) return m + " min";
+  if (m < 2880) return Math.round(m / 60) + " h";
+  return Math.round(m / 1440) + " d";
+}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function shortModel(m) {
+  if ((m || "").startsWith("fake:")) return "fake";
+  return (m || "").replace(/^(us|eu|apac|global)\./, "").replace(/^[a-z]+\./, "").replace(/-v\d+(:\d+)?$/, "");
+}
+
 async function loadAgents() {
-  const r = await fetch("/api/agents");
+  let r;
+  try {
+    r = await fetch("/api/agents");
+  } catch (e) {
+    $("head").replaceChildren(el("p", "err", "The daemon does not answer. The list comes back when it runs again."));
+    return;
+  }
   if (r.status === 401) return state();
-  const { agents } = await r.json();
+  const { agents, usd } = await r.json();
   const ul = $("agents");
   ul.replaceChildren();
+  $("noAgents").hidden = agents.length > 0;
   for (const a of agents) {
-    const li = document.createElement("li");
-    li.className = a.id === current ? "sel" : "";
-    const name = document.createElement("div");
-    name.textContent = a.id + " " + a.dir.split("/").pop();
-    const st = document.createElement("div");
-    st.className = "state";
-    st.textContent = a.state + " | isolation " + a.level + " | turns " + a.turns + " | tokens " + a.tokens + " (in " + a.in + " out " + a.out + " cr " + a.cache_read + " cw " + a.cache_write + ") | " + a.model;
-    li.append(name, st);
+    const li = el("li", a.id === current ? "sel" : "");
+    li.tabIndex = 0;
+    li.setAttribute("role", "button");
+    const row1 = el("div", "row1");
+    const who = el("span", "who", a.callsign || a.id);
+    const right = el("span");
+    if (a.state === "asks") right.append(el("span", "badge", "asks"));
+    else right.append(el("span", "pill " + a.state, a.state));
+    row1.append(who, right);
+    const row2 = el("div", "ticket", a.ticket || a.dir.split("/").pop());
+    const meta = el("div", "meta");
+    const cost = usd && usd[a.id] !== undefined ? "$" + Number(usd[a.id]).toFixed(2) : "";
+    meta.append(el("span", "", shortModel(a.model)), el("span", "", age(a.created)), el("span", "", cost),
+      el("span", "", a.id), el("span", "state", "isolation " + a.level));
+    li.append(row1, row2, meta);
     li.onclick = () => select(a.id);
+    li.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); select(a.id); } };
     ul.append(li);
     if (a.id === current) {
-      $("head").textContent = a.id + ": " + a.state + (a.question ? " | asks: " + a.question : a.reason ? " | " + a.reason : "");
+      const h = el("div");
+      h.append(el("strong", "", (a.callsign ? a.callsign + " " : "") + (a.ticket || a.id)),
+        document.createTextNode(" · " + a.state + " · turn " + a.turns + " of " + a.max_turns + " · " + shortModel(a.model) + (cost ? " · " + cost : "")));
+      const parts = [h];
+      if (a.question) parts.push(el("div", "q", "Asks: " + a.question));
+      else if (a.reason) parts.push(el("div", "help", a.reason));
+      $("head").replaceChildren(...parts);
+      $("head").dataset.state = a.state;
     }
   }
 }
 
 function select(id) {
   current = id;
+  $("detail").classList.remove("none");
   since = 0;
   $("log").replaceChildren();
   reading++;
@@ -154,10 +265,16 @@ $("logout").onclick = async () => { await post("/auth/logout"); location.reload(
 $("sendForm").onsubmit = async (ev) => {
   ev.preventDefault();
   if (!current || !$("text").value) return;
+  $("sendErr").textContent = "";
   try { await post(`/api/agents/${current}/send`, { text: $("text").value }); $("text").value = ""; }
-  catch (e) { alert(e.message); }
+  catch (e) { $("sendErr").textContent = "The message was not sent: " + e.message; }
   loadAgents();
 };
-$("stop").onclick = async () => { if (current) { await post(`/api/agents/${current}/stop`); loadAgents(); } };
+$("stop").onclick = async () => {
+  if (!current) return;
+  $("sendErr").textContent = "";
+  try { await post(`/api/agents/${current}/stop`); } catch (e) { $("sendErr").textContent = "The agent did not stop: " + e.message; }
+  loadAgents();
+};
 setInterval(() => { if (!$("app").hidden) loadAgents(); }, 5000);
 state();

@@ -1,38 +1,65 @@
 <!DOCTYPE html>
 <!-- SPDX-License-Identifier: MIT -->
-<!-- The web page of the daemon: the sign-in with a passkey, the agent list, the transcript, a box to send a message, and stop. app.js has the logic. -->
+<!-- The web page of the daemon: the sign-in with a passkey, the agent list, the transcript, a box to send a message, and stop. app.js has the logic; app.css has the look of the beetlebug sites (system fonts, light and dark by the system setting). -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Agents</title>
+<meta name="color-scheme" content="light dark">
+<title>jcode</title>
 <link rel="stylesheet" href="/app.css">
 <script src="/app.js" defer></script>
 </head>
 <body>
-<header><h1 id="title">Agents</h1><button id="logout" hidden>Sign out</button></header>
-<section id="signin" hidden>
-  <p id="missing" class="warn" hidden></p>
-  <div id="register" hidden>
-    <p>Add a passkey. Type the one-time code that the daemon printed on its terminal.</p>
-    <input id="code" autocomplete="off" placeholder="one-time code">
-    <button id="doRegister">Add a passkey</button>
+<header class="bar">
+  <div class="brand"><span class="glyph" aria-hidden="true">jc</span><span id="title">jcode</span></div>
+  <button id="logout" class="ghost" hidden>Sign out</button>
+</header>
+
+<p id="loading" class="loading" aria-live="polite">Loading…</p>
+
+<section id="signin" class="signin" hidden>
+  <div class="card">
+    <h1 id="product">jcode</h1>
+    <p class="lede">The coding agents of this machine: their work, their questions, and their cost.</p>
+    <p id="missing" class="warn" hidden></p>
+
+    <div id="register" class="step" hidden>
+      <h2><span class="num">1</span> Add a passkey</h2>
+      <label for="code">One-time code</label>
+      <input id="code" autocomplete="off" spellcheck="false" aria-describedby="codeHelp codeErr">
+      <p id="codeHelp" class="help">The daemon printed this code on its terminal.</p>
+      <p id="codeErr" class="err" role="alert"></p>
+      <button id="doRegister" class="primary">Add a passkey</button>
+    </div>
+
+    <div id="login" class="step" hidden>
+      <h2><span class="num">2</span> Sign in</h2>
+      <p class="help">Use the passkey on your phone or on this computer.</p>
+      <button id="doLogin" class="primary">Sign in with a passkey</button>
+    </div>
+
+    <div id="busy" class="busy" hidden aria-live="polite"><span class="spin" aria-hidden="true"></span><span id="busyText">Scan the QR code with your phone.</span></div>
+    <p id="authMsg" class="msg" role="status"></p>
   </div>
-  <div id="login" hidden>
-    <button id="doLogin">Sign in with a passkey</button>
-  </div>
-  <p id="authMsg"></p>
 </section>
-<main id="app" hidden>
-  <nav><ul id="agents"></ul></nav>
-  <section id="detail">
-    <p id="head">Select an agent.</p>
-    <ol id="log"></ol>
-    <form id="sendForm">
+
+<main id="app" class="app" hidden>
+  <nav class="list" aria-label="Agents">
+    <h2>Agents</h2>
+    <ul id="agents"></ul>
+    <p id="noAgents" class="empty" hidden>No agents yet. Start one with <code>jcode start</code>.</p>
+  </nav>
+  <section id="detail" class="detail none">
+    <div id="head" class="head"><p class="empty">Select an agent to read its work.</p></div>
+    <ol id="log" class="log" aria-live="polite"></ol>
+    <form id="sendForm" class="send">
+      <label for="text" class="sr">A message to the agent</label>
       <input id="text" autocomplete="off" placeholder="A message to the agent">
-      <button type="submit">Send</button>
-      <button type="button" id="stop">Stop</button>
+      <button type="submit" class="primary">Send</button>
+      <button type="button" id="stop" class="danger">Stop</button>
     </form>
+    <p id="sendErr" class="err" role="alert"></p>
   </section>
 </main>
 </body>

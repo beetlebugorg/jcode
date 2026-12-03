@@ -178,10 +178,10 @@ proc jcode::web::Auth {req path body} {
             set opts [jcode::u::jo challenge [jcode::u::js $c] \
                 rp [jcode::u::jo id [jcode::u::js $rpId] name [jcode::u::js $name]] \
                 user [jcode::u::jo id [jcode::u::js [jcode::u::b64url owner]] name [jcode::u::js owner] displayName [jcode::u::js "the owner"]] \
-                pubKeyCredParams [jcode::u::ja [jcode::u::jo type [jcode::u::js public-key] alg [jcode::u::jn -8]] [jcode::u::jo type [jcode::u::js public-key] alg [jcode::u::jn -7]]] \
+                pubKeyCredParams [jcode::u::ja [jcode::u::jo type [jcode::u::js public-key] alg [jcode::u::jn -7]] [jcode::u::jo type [jcode::u::js public-key] alg [jcode::u::jn -8]]] \
                 authenticatorSelection [jcode::u::jo userVerification [jcode::u::js required] residentKey [jcode::u::js preferred]] \
                 excludeCredentials [jcode::u::jl $exclude] \
-                attestation [jcode::u::js none] timeout [jcode::u::jn 120000]]
+                attestation [jcode::u::js none] timeout [jcode::u::jn 300000] hints [jcode::u::ja [jcode::u::js hybrid]]]
             return [list $opts {}]
         }
         /auth/register/finish {
@@ -200,7 +200,8 @@ proc jcode::web::Auth {req path body} {
             set c [Challenge login]
             set allow [lmap k $keys { jcode::u::jo type [jcode::u::js public-key] id [jcode::u::js [jcode::u::b64url [dict get $k id]]] }]
             return [list [jcode::u::jo challenge [jcode::u::js $c] rpId [jcode::u::js $rpId] \
-                allowCredentials [jcode::u::jl $allow] userVerification [jcode::u::js required] timeout [jcode::u::jn 120000]] {}]
+                allowCredentials [jcode::u::jl $allow] userVerification [jcode::u::js required] timeout [jcode::u::jn 300000] \
+                hints [jcode::u::ja [jcode::u::js hybrid]]] {}]
         }
         /auth/login/finish {
             set c [Take login]

@@ -38,6 +38,9 @@ proc jcode::cbor::item {b i {depth 0}} {
         }
     }
     lassign [Arg $b $i $info] n i
+    # A length or a count past the data is an error: an item needs at
+    # least a byte. An integer (major 0 and 1) can be larger.
+    if {$major >= 2 && $n > [string length $b]} { error "CBOR: the end of the data" }
     switch $major {
         0 { return [list [list i $n] $i] }
         1 { return [list [list i [expr {-1 - $n}]] $i] }
@@ -80,9 +83,8 @@ proc jcode::cbor::Arg {b i info} {
     }
     if {$i + $n > [string length $b]} { error "CBOR: the end of the data" }
     binary scan $b @$i$f v
-    # A length past the data is an error here: a scan of Wu can give a
-    # negative number, and a count of items needs at least a byte each.
-    if {$v < 0 || $v > [string length $b]} { error "CBOR: the end of the data" }
+    # A scan of Wu can give a negative number.
+    if {$v < 0} { error "CBOR: the end of the data" }
     list $v [expr {$i + $n}]
 }
 

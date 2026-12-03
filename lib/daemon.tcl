@@ -209,7 +209,9 @@ proc jcode::daemon::Api {req} {
     if {$top ne "agents"} { return [Err $ch 404 "no such path"] }
     if {$id eq ""} {
         if {$m eq "GET"} {
-            return [Json $ch 200 [jcode::u::jo agents [jcode::u::jl [lmap i [jcode::agent::ids] { Meta $i }]]]]
+            # The model USD of each agent, for the list of the page.
+            set usd [jcode::u::jo {*}[concat {*}[lmap i [jcode::agent::ids] { list $i [jcode::u::jn [dict get [jcode::u::parse [Cost $i]] usd]] }]]]
+            return [Json $ch 200 [jcode::u::jo agents [jcode::u::jl [lmap i [jcode::agent::ids] { Meta $i }]] usd $usd]]
         }
         if {$m eq "POST"} {
             set o [dict filter $body script {k v} { expr {$k in {model dir brief level net run max_turns max_tokens max_out

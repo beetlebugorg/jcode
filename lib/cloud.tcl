@@ -725,7 +725,9 @@ proc jcode::cloud::SpotRoom {type} {
 
 # 1 when the launch error E says that the job must wait for Spot room.
 proc jcode::cloud::waitsForRoom {e} {
-    expr {[string match "*Spot quota*" $e] || [string match "*Spot vCPU quota*" $e] || [string match "*max_instances*" $e]}
+    # No Spot capacity of the types in each zone: AWS has room again later.
+    expr {[string match "*Spot quota*" $e] || [string match "*Spot vCPU quota*" $e] || [string match "*max_instances*" $e]
+        || [string match "no capacity for *" $e]}
 }
 
 # Starts the queued cloud agents, oldest first, while there is room. The
