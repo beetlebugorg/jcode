@@ -15,6 +15,7 @@
 # check what a process of a user cannot do. GATE_ARGS adds options of
 # tools/gate.tcl, such as --only or --skip.
 set -eu
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 GX=/opt/gx
 mkdir -p $GX/bin
 now() { date +%s; }
