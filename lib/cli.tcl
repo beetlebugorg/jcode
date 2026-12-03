@@ -268,6 +268,10 @@ proc jcode::cli::run {plan {stdin ""}} {
             foreach m [dict get [call $st GET /api/agents] agents] {
                 set c [call $st GET /api/agents/[dict get $m id]/cost]
                 lappend out [Short $m [expr {[dict get $c priced] ? [format %.2f [dict get $c usd]] : ""}]]
+                # A question waits for an answer: it gets its own line.
+                if {[dict get $m state] eq "asks"} {
+                    lappend out "  ASKS [dict get $m id]: [jcode::u::line [dict get $m question] 300]  (answer: jcode send [dict get $m id] TEXT)"
+                }
             }
             return [join $out \n]
         }

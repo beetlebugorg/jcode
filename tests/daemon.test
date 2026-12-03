@@ -54,6 +54,7 @@ test daemon-2 {start, wait for the question, read, send the answer, wait for the
     set id [cli start --dir $::dw --model fake:$fake --brief $brief --isolation none]
     set w1 [cli wait $id --timeout 20]
     set r1 [cli read $id]
+    if {![string match "*\n  ASKS a1: Shall I go on?*(answer: jcode send a1 TEXT)*" "\n[cli list]"]} { return [cli list] }
     set s [cli send $id yes go on]
     set w2 [cli wait $id --timeout 20]
     set r2 [cli read $id --since 6]
