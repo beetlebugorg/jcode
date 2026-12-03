@@ -1,0 +1,163 @@
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# The tools of an agent: read_file, write_file, edit_file, list_files,
+# search, run, and ask_coordinator. `specs` gives the tool list of the
+# Converse API. `call` runs one tool and gives {ok 0|1 text TEXT}.
+#
+# Each path goes through harness::paths::resolve, so a file tool reaches
+# only the work folder of the agent. The run tool goes through the
+# isolation backend of the agent (isolate.tcl). At the level `none` a
+# command has the full power of the user. ask_coordinator has no code
+# here: the agent loop holds it until the coordinator answers.
+
+namespace eval harness::tools {
+    variable readMax 60000
+    variable listMax 400
+    variable searchMax 200
+}
+
+proc harness::tools::Spec {name text props required} {
+    set ps {}
+    foreach {k type desc} $props {
+        lappend ps $k [harness::u::jo type [harness::u::js $type] description [harness::u::js $desc]]
+    }
+    set req [harness::u::jl [lmap r $required { harness::u::js $r }]]
+    set schema [harness::u::jo type [harness::u::js object] properties [ztcl::json object {*}$ps] required $req]
+    harness::u::jo toolSpec [harness::u::jo name [harness::u::js $name] description [harness::u::js $text] \
+        inputSchema [harness::u::jo json $schema]]
+}
+
+# The toolConfig JSON of an agent. RUN is 0 when the run tool is off.
+proc harness::tools::config {run} {
+    set t {}
+    lappend t [Spec read_file "Read a text file of the work folder. Paths are relative to the work folder." \
+        {path string "The path." offset integer "The first line, from 1." limit integer "The most lines."} {path}]
+    lappend t [Spec write_file "Write a text file of the work folder. Makes the folders of the path." \
+        {path string "The path." content string "The full text of the file."} {path content}]
+    lappend t [Spec edit_file "Replace one exact text in a file. The old text must occur exactly once." \
+        {path string "The path." old string "The exact text to replace." new string "The new text."} {path old new}]
+    lappend t [Spec list_files "List the files below a folder of the work folder." \
+        {path string "The folder. The default is the work folder."} {}]
+    lappend t [Spec search "Search the files below a folder for a regular expression. Gives FILE:LINE: TEXT." \
+        {pattern string "A regular expression." path string "The folder or the file."} {pattern}]
+    if {$run} {
+        lappend t [Spec run "Run a shell command in the work folder. Gives the exit code and the output." \
+            {command string "The command."} {command}]
+    }
+    lappend t [Spec ask_coordinator "Ask the coordinator a question and wait for the answer. Use it when you need a decision or data that you do not have." \
+        {question string "The question."} {question}]
+    harness::u::jo tools [harness::u::jl $t]
+}
+
+# Runs the tool NAME with the input dict IN for the agent with the work
+# folder ROOT and the isolation handle ISO. Gives {ok 0|1 text TEXT}.
+proc harness::tools::call {root iso name in} {
+    if {[catch {Do $root $iso $name $in} r]} {
+        return [dict create ok 0 text "error: $r"]
+    }
+    return $r
+}
+
+proc harness::tools::Arg {in key {default ""}} {
+    if {[dict exists $in $key]} { return [dict get $in $key] }
+    if {[llength [info level 0]] < 4} { error "the input needs \"$key\"" }
+    return $default
+}
+
+proc harness::tools::Do {root iso name in} {
+    variable readMax
+    variable listMax
+    variable searchMax
+    switch $name {
+        read_file {
+            set p [harness::paths::resolve $root [Arg $in path]]
+            if {![file isfile $p]} { error "no file [Arg $in path]" }
+            set lines [split [harness::u::slurp $p] \n]
+            set from [expr {max(1, [Arg $in offset 1])}]
+            set n [Arg $in limit 0]
+            set to [expr {$n > 0 ? $from + $n - 2 : [llength $lines] - 1}]
+            set text [join [lrange $lines [expr {$from - 1}] $to] \n]
+            if {[string length $text] > $readMax} {
+                set text "[string range $text 0 $readMax]\n... (cut: use offset and limit)"
+            }
+            return [dict create ok 1 text $text]
+        }
+        write_file {
+            set p [harness::paths::resolve $root [Arg $in path]]
+            if {[file isdirectory $p]} { error "a folder has the path [Arg $in path]" }
+            set dir [harness::paths::resolve $root [harness::paths::rel $root [file dirname $p]]]
+            file mkdir $dir
+            # mkdir can follow a link: check the path again.
+            set p [harness::paths::resolve $root [Arg $in path]]
+            harness::u::spit $p [Arg $in content]
+            return [dict create ok 1 text "wrote [string length [Arg $in content]] characters to [Arg $in path]"]
+        }
+        edit_file {
+            set p [harness::paths::resolve $root [Arg $in path]]
+            set text [harness::u::slurp $p]
+            set old [Arg $in old]
+            if {$old eq ""} { error "old is empty" }
+            set n [llength [regexp -all -inline -indices ***=$old $text]]
+            if {$n != 1} { error "old occurs $n times; it must occur once" }
+            set i [string first $old $text]
+            set text [string replace $text $i [expr {$i + [string length $old] - 1}] [Arg $in new]]
+            harness::u::spit $p $text
+            return [dict create ok 1 text "edited [Arg $in path]"]
+        }
+        list_files {
+            set p [harness::paths::resolve $root [Arg $in path .]]
+            set out {}
+            Walk $root $p out $listMax
+            set text [join $out \n]
+            if {[llength $out] >= $listMax} { append text "\n... (the list stops at $listMax)" }
+            return [dict create ok 1 text $text]
+        }
+        search {
+            set re [Arg $in pattern]
+            if {[catch {regexp -- $re ""}]} { error "bad regular expression" }
+            set p [harness::paths::resolve $root [Arg $in path .]]
+            set files {}
+            if {[file isfile $p]} { set files [list [harness::paths::rel $root $p]] } else { Walk $root $p files 5000 }
+            set out {}
+            foreach f $files {
+                if {[string index $f end] eq "/"} continue
+                set abs [harness::paths::resolve $root $f]
+                if {[file size $abs] > 1000000} continue
+                if {[catch {harness::u::slurp $abs} text]} continue
+                set n 0
+                foreach line [split $text \n] {
+                    incr n
+                    if {[regexp -- $re $line]} {
+                        lappend out "$f:$n: [harness::u::line $line 200]"
+                        if {[llength $out] >= $searchMax} break
+                    }
+                }
+                if {[llength $out] >= $searchMax} break
+            }
+            return [dict create ok 1 text [expr {[llength $out] ? [join $out \n] : "no match"}]]
+        }
+        run {
+            set r [harness::isolate::run $iso [Arg $in command]]
+            return [dict create ok [expr {[dict get $r code] == 0}] text "exit [dict get $r code]\n[dict get $r output]"]
+        }
+        default { error "no tool \"$name\"" }
+    }
+}
+
+# Lists the files below DIR as paths relative to ROOT. A folder ends with
+# "/". It skips .git and does not follow a link to a folder.
+proc harness::tools::Walk {root dir var max} {
+    upvar 1 $var out
+    foreach p [lsort [glob -nocomplain -directory $dir -- * .?*]] {
+        if {[llength $out] >= $max} return
+        set tail [file tail $p]
+        if {$tail in {. .. .git}} continue
+        set r [harness::paths::rel $root $p]
+        if {[file type $p] eq "directory"} {
+            lappend out $r/
+            Walk $root $p out $max
+        } else {
+            lappend out $r
+        }
+    }
+}

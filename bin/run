@@ -1,0 +1,26 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# The launcher. It starts main.tcl in the ztcl runner with the
+# capabilities of the program, and gives the programs of `exec` the
+# environment that they need: HOME and PATH, and the AWS variables when
+# they are set. A ztcl script reads no environment, so the launcher
+# also gives the home folder as an argument. `gui` starts the window
+# client in ztk.
+#
+# ZTCL and ZTK name the runners; the default is the name on the PATH.
+
+here=$(cd "$(dirname "$0")/.." && pwd)
+envs="--exec-env HOME=$HOME --exec-env PATH=$PATH"
+for v in AWS_PROFILE AWS_REGION AWS_DEFAULT_REGION AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE; do
+    eval "val=\${$v:-}"
+    [ -n "$val" ] && envs="$envs --exec-env $v=$val"
+done
+if [ "${1:-}" = gui ]; then
+    shift
+    exec "${ZTK:-ztk}" --allow socket,channels,file,clock,event "$here/gui/main.tcl" --home "$HOME" "$@"
+fi
+# shellcheck disable=SC2086
+exec "${ZTCL:-ztcl}" --allow file,channels,exec,socket,clock,event,thread,meter,vm \
+    --thread-mem "${THREAD_MEM:-1073741824}" --exec-timeout 600000 $envs \
+    --tclsh "$here/main.tcl" --home "$HOME" "$@"

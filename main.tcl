@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# The start of the program. lib/cli.tcl reads the command line. `serve`
+# runs the daemon and its event loop; `tui` runs the terminal client;
+# each other command is one call of the API of the daemon.
+
+set here [file dirname [file normalize [info script]]]
+foreach f {name util paths isolate tools provider agent http daemon web cli tui} {
+    source [file join $here lib $f.tcl]
+}
+
+proc stop {text {code 1}} {
+    puts stderr "$::harness::NAME: $text"
+    exit $code
+}
+
+# The launcher gives the home folder as the first two words.
+set home ""
+if {[lindex $argv 0] eq "--home"} {
+    set home [lindex $argv 1]
+    set argv [lrange $argv 2 end]
+}
+if {[llength $argv] == 0 || [lindex $argv 0] in {help -h --help}} {
+    puts [harness::cli::usage]
+    exit 0
+}
+if {[catch {harness::cli::parse $argv $home} plan]} { stop $plan 2 }
+foreach id [lrange [dict get $plan args] 0 0] {
+    if {[dict get $plan cmd] in {send read wait stop} && ![regexp {^[a-z0-9]{1,16}$} $id]} { stop "bad agent id \"$id\"" 2 }
+}
+
+switch [dict get $plan cmd] {
+    serve {
+        set port [expr {[dict exists $plan port] ? [dict get $plan port] : 7717}]
+        set bind [expr {[dict exists $plan bind] ? [dict get $plan bind] : "127.0.0.1"}]
+        if {$bind ni {127.0.0.1 localhost}} {
+            stop "this version binds only 127.0.0.1: a passkey on another host needs HTTPS, and the daemon has no TLS server" 2
+        }
+        if {[catch {harness::daemon::start [dict get $plan state] 127.0.0.1 $port} r]} { stop $r }
+        lassign $r srv code
+        puts "$::harness::NAME [set ::harness::VERSION]: http://localhost:$::harness::daemon::port/ state [dict get $plan state]"
+        if {$code ne ""} { puts "one-time code for the first passkey: $code" }
+        flush stdout
+        vwait forever
+    }
+    tui {
+        if {[catch {harness::tui::run [dict get $plan state]} e]} { stop $e }
+    }
+    gui {
+        stop "start the window client through the launcher: bin/run gui" 2
+    }
+    default {
+        set in ""
+        if {[dict get $plan cmd] eq "send" && [lindex [dict get $plan args] 1] eq "-"} {
+            fconfigure stdin -encoding utf-8
+            set in [read stdin]
+        }
+        if {[catch {harness::cli::run $plan $in} out]} { stop $out }
+        if {$out ne ""} { puts $out }
+    }
+}

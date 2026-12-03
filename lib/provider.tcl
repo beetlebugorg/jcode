@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# The model providers, behind one interface:
+#
+#   harness::provider::call MODEL REQ
+#
+# REQ is a dict: system (text), messages (a list of JSON messages of the
+# Converse API), tools (the toolConfig JSON), maxTokens, turn (the count
+# of model calls before this one), and dir (a folder for the request
+# files). The call must run in a coroutine: it yields until the reply.
+# It gives a dict: ok 1, message (the JSON of the reply message), texts,
+# uses (a list of {id name input}), stop, in, and out; or ok 0 and error.
+#
+# MODEL picks the provider:
+#   fake:PATH   The fake provider for tests. PATH is a JSON array of
+#               steps. Step N is the reply to model call N.
+#   anything    A model id of AWS Bedrock. This version uses the `aws`
+#               program as the transport: ztcl has no HMAC-SHA256 command
+#               for a SigV4 signature in a script. The `aws` program reads
+#               the credentials of the user in its own standard way, and
+#               this code never sees them.
+
+namespace eval harness::provider {
+    variable region us-east-1
+}
+
+proc harness::provider::call {model req} {
+    if {[string match fake:* $model]} {
+        return [Fake [string range $model 5 end] $req]
+    }
+    Bedrock $model $req
+}
+
+# The parts of a reply message as a dict: texts, uses, and the message.
+proc harness::provider::Parts {msgTree} {
+    set texts {}
+    set uses {}
+    foreach block [lindex [harness::u::tget $msgTree content] 1] {
+        set t [harness::u::tget $block text]
+        if {$t ne ""} { lappend texts [harness::u::tval $t] }
+        set u [harness::u::tget $block toolUse]
+        if {$u ne ""} {
+            set in [harness::u::parse [ztcl::json encode -typed [harness::u::tget $u input]]]
+            lappend uses [list [harness::u::tval [harness::u::tget $u toolUseId]] [harness::u::tval [harness::u::tget $u name]] $in]
+        }
+    }
+    dict create texts $texts uses $uses message [ztcl::json encode -typed $msgTree]
+}
+
+proc harness::provider::Bedrock {model req} {
+    variable region
+    set dir [dict get $req dir]
+    set messages "\[[join [dict get $req messages] ,]\]"
+    harness::u::spit [file join $dir req-messages.json] $messages 0o600
+    harness::u::spit [file join $dir req-system.json] [harness::u::ja [harness::u::jo text [harness::u::js [dict get $req system]]]] 0o600
+    harness::u::spit [file join $dir req-tools.json] [dict get $req tools] 0o600
+    set cfg [harness::u::jo maxTokens [harness::u::jn [dict get $req maxTokens]]]
+    set cmd [list aws bedrock-runtime converse --region $region --model-id $model --output json \
+        --messages file://[file join $dir req-messages.json] \
+        --system file://[file join $dir req-system.json] \
+        --tool-config file://[file join $dir req-tools.json] \
+        --inference-config $cfg]
+    set r [harness::isolate::Pipe [list {*}$cmd < /dev/null 2>@1]]
+    set out [dict get $r output]
+    if {[dict get $r code] != 0 || ![ztcl::json valid $out]} {
+        return [dict create ok 0 error "the aws program failed (exit [dict get $r code]): [harness::u::line $out 400]"]
+    }
+    set tree [ztcl::json parse -typed $out]
+    set msg [harness::u::tget $tree output message]
+    if {$msg eq ""} { return [dict create ok 0 error "a reply with no message"] }
+    set d [Parts $msg]
+    dict set d ok 1
+    dict set d stop [harness::u::tval [harness::u::tget $tree stopReason]]
+    dict set d in [harness::u::tval [harness::u::tget $tree usage inputTokens]]
+    dict set d out [harness::u::tval [harness::u::tget $tree usage outputTokens]]
+    return $d
+}
+
+# A step of the fake script is an object with the optional keys text,
+# tools (a list of {name, input}), in, out, delay (ms), and error. Past
+# the end of the script, each reply is the text "done." with no tool.
+proc harness::provider::Fake {path req} {
+    set steps [ztcl::json parse -typed [harness::u::slurp $path]]
+    set n [dict get $req turn]
+    set step [harness::u::tget $steps $n]
+    if {$step eq ""} { set step {object {text {string done.}}} }
+    set delay [harness::u::tval [harness::u::tget $step delay]]
+    after [expr {$delay eq "" ? 1 : $delay}] [list [info coroutine]]
+    yield
+    set err [harness::u::tval [harness::u::tget $step error]]
+    if {$err ne ""} { return [dict create ok 0 error $err] }
+    set blocks {}
+    set text [harness::u::tval [harness::u::tget $step text]]
+    if {$text ne ""} { lappend blocks [harness::u::jo text [harness::u::js $text]] }
+    set i 0
+    foreach t [lindex [harness::u::tget $step tools] 1] {
+        set input [harness::u::tget $t input]
+        if {$input eq ""} { set input {object {}} }
+        lappend blocks [harness::u::jo toolUse [harness::u::jo toolUseId [harness::u::js f${n}_[incr i]] \
+            name [harness::u::js [harness::u::tval [harness::u::tget $t name]]] input [ztcl::json encode -typed $input]]]
+    }
+    set msg [ztcl::json parse -typed [harness::u::jo role [harness::u::js assistant] content [harness::u::jl $blocks]]]
+    set d [Parts $msg]
+    dict set d ok 1
+    dict set d stop [expr {$i > 0 ? "tool_use" : "end_turn"}]
+    foreach {k v} {in 100 out 20} {
+        set x [harness::u::tval [harness::u::tget $step $k]]
+        dict set d $k [expr {$x eq "" ? $v : $x}]
+    }
+    return $d
+}
