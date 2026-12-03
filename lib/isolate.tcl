@@ -144,14 +144,15 @@ proc harness::isolate::argv {h command dir {marker sh}} {
         set lead [list /bin/busybox sh]
     }
     if {$mode eq "all"} {
-        return [list {*}$lead -c "$pre cd -- \"\$1\" && eval \"\$2\"" $marker $dir $command]
+        # $0 is "sh", so a message of the shell names no marker.
+        return [list {*}$lead -c "$pre cd -- \"\$2\" && shift 2 && eval \"\$1\"" sh $marker $dir $command]
     }
     set words [regexp -all -inline {\S+} $command]
     if {[llength $words] == 0} { error "an empty command" }
     if {[lindex $words 0] ni $mode} {
         error "the run tool of this agent allows only: [join $mode { }]"
     }
-    list {*}$lead -c "$pre cd -- \"\$1\" && shift && \"\$@\"" $marker $dir {*}$words
+    list {*}$lead -c "$pre cd -- \"\$2\" && shift 2 && \"\$@\"" sh $marker $dir {*}$words
 }
 
 # Runs COMMAND. Must run in a coroutine; it yields until the end. It

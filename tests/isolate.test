@@ -170,3 +170,8 @@ test isolate-17 {a stop never kills the process group of the daemon} -constraint
     set own [lindex [string range $st [expr {[string last ")" $st] + 2}] end] 2]
     expr {$own in [harness::isolate::Groups $m]}
 } -result 0
+
+test isolate-18 {a message of the shell names "sh", not the marker of the command} -body {
+    set h [harness::isolate::open none $wroot 0 all]
+    runIn $h {./no-such-program}
+} -match glob -result {127 {sh: *no-such-program*}}
