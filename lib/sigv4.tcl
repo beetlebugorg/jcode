@@ -215,7 +215,7 @@ proc harness::sigv4::https {host path headers body} {
     if {[regexp -nocase {\ntransfer-encoding:\s*chunked} $head]} {
         if {[catch {Unchunk $rest} rest]} { return [dict create status 0 error "a bad chunked reply of $host"] }
     }
-    dict create status $code body [encoding convertfrom utf-8 $rest]
+    dict create status $code body [encoding convertfrom -profile replace utf-8 $rest]
 }
 
 # The Converse call of Bedrock, signed in Tcl. It gives the reply JSON

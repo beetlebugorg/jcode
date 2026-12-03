@@ -45,6 +45,11 @@ namespace eval harness::agent {
         nudges int model_ms int tool_ms int idle_timeout int exec_timeout int mem string
         write string env string checks string base string}}
     variable resumable {asks done stalled failed}
+    # The retries of a model call that failed in a way that can pass
+    # (throttling, a server error, the network), with a wait of
+    # retryMs, then twice as long each time.
+    variable retries 5
+    variable retryMs 2000
     variable defaults {level none net 0 run off max_turns 40 max_tokens 400000 max_out 4096
         idle_timeout 300 exec_timeout 1800 mem "" write {} env {} checks {} base ""}
 }
@@ -246,6 +251,10 @@ proc harness::agent::send {id text {from cli}} {
             return
         }
         if {[info exists Await($id)] && $Await($id)} {
+            if {[catch {Reopen $id} e]} {
+                Finish $id failed "the isolation level is absent: $e"
+                return
+            }
             set Await($id) 0
             SetState $id running
             after 0 [list $co $text]
@@ -263,6 +272,19 @@ proc harness::agent::Reopen {id} {
     file mkdir [file join [Dir $id] run]
     set Iso($id) [harness::isolate::open [dict get $m level] [dict get $m dir] [dict get $m net] [Mode [dict get $m run]] \
         [dict replace [IsoOpts $m] scratch [file join [Dir $id] run]]]
+}
+
+proc harness::agent::CloseIso {id} {
+    variable Iso
+    if {[info exists Iso($id)]} {
+        harness::isolate::close $Iso($id)
+        unset Iso($id)
+    }
+}
+
+# 1 when the error of a model call can pass with a retry.
+proc harness::agent::Transient {err} {
+    regexp -nocase {thrott|too many|rate|429|500|502|503|504|unavailable|timeout|timed out|reset|connection|internal|overload|temporar} $err
 }
 
 proc harness::agent::Mode {run} { expr {$run eq "off" ? "all" : $run} }
@@ -346,6 +368,9 @@ proc harness::agent::Finish {id state reason} {
 
 proc harness::agent::SetState {id state {reason ""} {question ""}} {
     variable A
+    # An agent that is not running holds no process thread: the count of
+    # process threads of the daemon has a limit.
+    if {$state ne "running"} { CloseIso $id }
     dict set A($id) state $state
     dict set A($id) reason $reason
     dict set A($id) question $question
@@ -521,13 +546,25 @@ proc harness::agent::Run {id input {why ""}} {
             set req [dict create system $system messages $M($id) \
                 tools [harness::tools::config [expr {[dict get $m run] ne "off"}] [dict keys [dict get $m checks]]] \
                 maxTokens [dict get $m max_out] turn [dict get $m turns] dir [Dir $id]]
-            set t0 [clock milliseconds]
-            set r [harness::provider::call [dict get $m model] $req]
-            dict incr A($id) model_ms [expr {[clock milliseconds] - $t0}]
-            dict incr A($id) turns
+            variable retries
+            variable retryMs
+            set wait $retryMs
+            for {set try 0} {1} {incr try} {
+                dict set req turn [dict get $A($id) turns]
+                set t0 [clock milliseconds]
+                set r [harness::provider::call [dict get $m model] $req]
+                dict incr A($id) model_ms [expr {[clock milliseconds] - $t0}]
+                dict incr A($id) turns
+                if {[dict get $r ok] || $try >= $retries || ![Transient [dict get $r error]]} break
+                Log $id error "[dict get $r error] (retry [expr {$try + 1}]/$retries in [expr {$wait / 1000.0}] s)"
+                after $wait [list [info coroutine]]
+                yield
+                set wait [expr {$wait * 2}]
+                if {[dict get $A($id) turns] >= [dict get $A($id) max_turns]} break
+            }
             if {![dict get $r ok]} {
                 Log $id error [dict get $r error]
-                SetState $id failed "the model call failed: send a text to try again"
+                SetState $id failed "the model call failed: [harness::u::line [dict get $r error] 160]. Send a text to try again"
                 break
             }
             # The token cap counts each token of the call: the input, the

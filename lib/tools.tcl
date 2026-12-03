@@ -101,7 +101,7 @@ proc harness::tools::Do {root iso name in} {
         read_file {
             set p [harness::paths::resolve $root [Arg $in path]]
             if {![file isfile $p]} { error "no file [Arg $in path]" }
-            set lines [split [harness::u::slurp $p] \n]
+            set lines [split [harness::u::slurpAny $p] \n]
             set from [expr {max(1, [Arg $in offset 1])}]
             set n [Arg $in limit 0]
             set to [expr {$n > 0 ? $from + $n - 2 : [llength $lines] - 1}]
@@ -123,7 +123,7 @@ proc harness::tools::Do {root iso name in} {
         }
         edit_file {
             set p [harness::paths::resolve $root [Arg $in path]]
-            set text [harness::u::slurp $p]
+            set text [harness::u::slurpAny $p]
             set old [Arg $in old]
             if {$old eq ""} { error "old is empty" }
             set n [llength [regexp -all -inline -indices ***=$old $text]]

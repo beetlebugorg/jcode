@@ -101,6 +101,10 @@ proc harness::provider::Reply {out} {
         set msg [harness::u::tget $tree output message]
         if {$msg eq ""} { error "a reply with no message" }
         set d [Parts $msg]
+        # The message goes back to the model in each later call: it must
+        # be valid JSON, or the reply is a failed call.
+        if {![ztcl::json valid [dict get $d message]]} { error "the reply message is not valid JSON" }
+        ztcl::json parse -typed [dict get $d message]
         dict set d ok 1
         dict set d stop [harness::u::tval [harness::u::tget $tree stopReason]]
         # Bedrock counts the prompt cache apart: the four counts add up to

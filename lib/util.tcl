@@ -47,6 +47,20 @@ proc harness::u::same {a b} {
     expr {$d == 0}
 }
 
+# Bytes as UTF-8 text. A byte that is not UTF-8 becomes U+FFFD, and the
+# text gets a note, so that the JSON of the state is always valid.
+proc harness::u::utf8 {bytes} {
+    if {![catch {encoding convertfrom utf-8 $bytes} t]} { return $t }
+    set t [encoding convertfrom -profile replace utf-8 $bytes]
+    return "$t\n(the output has bytes that are not UTF-8: each is shown as U+FFFD)"
+}
+
+# Reads a file as UTF-8 text, with each byte that is not UTF-8 replaced.
+proc harness::u::slurpAny {path} {
+    set f [open $path rb]
+    try { return [utf8 [read $f]] } finally { close $f }
+}
+
 # Reads a file as UTF-8 text.
 proc harness::u::slurp {path} {
     set f [open $path r]

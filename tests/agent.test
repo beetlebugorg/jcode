@@ -13,6 +13,7 @@ proc fake {steps} {
 proc state {id} { dict get [harness::agent::meta $id] state }
 proc kinds {id} { lmap e [harness::agent::read $id 0] { dict get $e kind } }
 
+set ::have(process) [expr {[harness::isolate::check process] eq ""}]
 set st [tmpdir state]
 harness::agent::init $st
 set w [tmpdir work]
@@ -76,14 +77,14 @@ test agent-6 {a stop ends a long command} -body {
 } -result {stopped 1 1 {the agent a7 is stopped}}
 
 test agent-7 {a model error waits, and a send tries again} -body {
-    set m [fake {[{"error":"throttled"},{"text":"back","tools":[{"name":"finish","input":{"report":"r"}}]}]}]
+    set m [fake {[{"error":"a bad model id"},{"text":"back","tools":[{"name":"finish","input":{"report":"r"}}]}]}]
     set id [harness::agent::start [dict create model $m dir $w brief go]]
     waitFor {expr {[state $id] ne "running"}}
     set r1 [dict get [harness::agent::meta $id] reason]
     harness::agent::send $id again
     waitFor {expr {[state $id] ne "running"}}
     list $r1 [state $id] [dict get [lindex [harness::agent::read $id 0] end] text]
-} -result {{the model call failed: send a text to try again} done r}
+} -result {{the model call failed: a bad model id. Send a text to try again} done r}
 
 test agent-8 {a start with no folder or a bad level fails, and makes no agent} -body {
     set n [llength [harness::agent::ids]]
@@ -171,3 +172,57 @@ test agent-15 {a check runs its fixed command; the agent gives only the name} -b
 checked
 1
 } {fail: error: no check "unit; touch bad": use one of unit}} 0}
+
+test agent-16 {a model call that fails in a way that can pass is tried again, with a wait} -body {
+    set old $harness::agent::retryMs
+    set harness::agent::retryMs 10
+    set m [fake {[{"error":"ThrottlingException: Too many requests"},{"error":"503 Service Unavailable"}]}]
+    set id [harness::agent::start [dict create model $m dir $w brief go]]
+    waitFor {expr {[state $id] ne "running"}}
+    set harness::agent::retryMs $old
+    list [state $id] [llength [lsearch -all [kinds $id] error]]
+} -result {done 2}
+
+test agent-17 {output with bytes that are not UTF-8 is kept as valid UTF-8 and valid JSON} -body {
+    set m [fake {[{"tools":[{"name":"run","input":{"command":"printf 'caf\\351 \\377'"}}]}]}]
+    set id [harness::agent::start [dict create model $m dir $w brief go run all]]
+    waitFor {expr {[state $id] ne "running"}}
+    # A strict UTF-8 read of the files fails on a bad byte.
+    set t [harness::u::slurp [file join $st agents $id transcript.jsonl]]
+    harness::u::slurp [file join $st agents $id messages.jsonl]
+    list [state $id] [string match "*caf� �*not UTF-8*" $t]
+} -result {done 1}
+
+test agent-18 {an agent that is not running holds no process thread} -constraints process -body {
+    set m [fake {[{"tools":[{"name":"run","input":{"command":"true"}}]}]}]
+    set id [harness::agent::start [dict create model $m dir $w brief go run all level process]]
+    waitFor {expr {[state $id] ne "running"}}
+    list [state $id] [info exists harness::agent::Iso($id)]
+} -result {done 0}
+
+test agent-19 {a work folder that is a git worktree with its git folders outside fails at the start, with the reason} -body {
+    set wt [tmpdir wt]
+    set gd [tmpdir wt-gitdir]
+    set common [tmpdir wt-common]
+    harness::u::spit $wt/.git "gitdir: $gd\n"
+    harness::u::spit $gd/commondir "$common\n"
+    set e1 [catch {harness::agent::GitCheck [harness::paths::root $wt] {} process} m1]
+    set e2 [catch {harness::agent::GitCheck [harness::paths::root $wt] [list [harness::paths::root $gd] [harness::paths::root $common]] process} m2]
+    list $e1 [string match "the work folder is a git worktree*Use --clone*" $m1] $e2
+} -result {1 1 0}
+
+test agent-20 {the CLI: sizes, a cut at a word end, and the cost table} -body {
+    set c [dict create model m priced 1 usd 0.0123 calls 3 wall_ms 125000 model_ms 61000 tool_ms 4000 rows [list \
+        {kind in tokens 1000 usd 0.0011} {kind out tokens 100 usd 0.0003} {kind cache_read tokens 0 usd 0} {kind cache_write tokens 0 usd 0}]]
+    list [harness::cli::Size 2G] [harness::cli::Size 512M] [harness::cli::Cut "alpha beta gamma delta" 14] [harness::cli::CostTable $c]
+} -result {2147483648 536870912 {alpha beta ...} {| Item | Tokens | USD |
+|---|---:|---:|
+| input | 1000 | 0.0011 |
+| output | 100 | 0.0003 |
+| cache read | 0 | 0.0000 |
+| cache write | 0 | 0.0000 |
+| **Total** | | **0.0123** |
+
+| Model calls | Wall time | In model calls | In tools |
+|---:|---:|---:|---:|
+| 3 | 2 min 5 s | 1 min 1 s | 4 s |}}

@@ -20,8 +20,15 @@ if [ "${1:-}" = gui ]; then
     shift
     exec "${ZTK:-ztk}" --allow socket,channels,file,clock,event "$here/gui/main.tcl" --home "$HOME" "$@"
 fi
+# The count of process threads (one for each agent with a command to
+# run) has a limit of the runner: 8 in ztcl 1.0.0-beta.7 with no flag,
+# and the flag --threads-process in later builds.
+limits=""
+if "${ZTCL:-ztcl}" --help 2>&1 | grep -q -- --threads-process; then
+    limits="--threads-process ${THREADS_PROCESS:-64}"
+fi
 # shellcheck disable=SC2086
-exec "${ZTCL:-ztcl}" --allow file,channels,exec,socket,clock,event,thread,meter,vm \
+exec "${ZTCL:-ztcl}" $limits --allow file,channels,exec,socket,clock,event,thread,meter,vm \
     --net any \
     --thread-mem "${THREAD_MEM:-17179869184}" --exec-timeout 7200000 $envs \
     --tclsh "$here/main.tcl" --home "$HOME" "$@"

@@ -269,7 +269,7 @@ proc harness::isolate::Pipe {cmd kind extra h} {
     }
     set why [Done]
     if {$why ne ""} { set out [string trimleft "[string trimright $out \n]\n$why" \n]; set code 137 }
-    dict create code $code output [encoding convertfrom utf-8 $out]
+    dict create code $code output [harness::u::utf8 $out]
 }
 
 # Sends the command to the process thread and yields until its answer.
@@ -310,7 +310,7 @@ proc harness::isolate::Thread {h cmd marker} {
     unset -nocomplain ::harness::isolate::Size($co)
     set r [set $var]
     unset $var
-    set text [encoding convertfrom utf-8 [lindex $r 1]]
+    set text [harness::u::utf8 [lindex $r 1]]
     set code [lindex $r 0]
     if {$why ne ""} { set text [string trimleft "[string trimright $text \n]\n$why" \n]; set code 137 }
     dict create code $code output $text
