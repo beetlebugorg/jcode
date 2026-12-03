@@ -22,7 +22,7 @@ t0=$(now)
 step() { echo "== $1: $(( $(now) - t0 )) s"; }
 
 dnf install -y -q --setopt=strict=False git tar xz unzip gzip gcc gcc-c++ make cmake python3 python3-pip openssl binutils perf tcl \
-    squashfs-tools sqlite util-linux-core which findutils diffutils procps-ng \
+    squashfs-tools sqlite util-linux-core shadow-utils libatomic which findutils diffutils procps-ng \
     nss atk at-spi2-atk cups-libs libdrm libxkbcommon libXcomposite libXdamage libXrandr libXfixes \
     mesa-libgbm pango alsa-lib libxshmfence > /dev/null
 step "dnf"
