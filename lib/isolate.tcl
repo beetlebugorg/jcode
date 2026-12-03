@@ -16,8 +16,10 @@
 #            call (`exec -isolation vm`), with the work folder shared in
 #            at /mnt/share, the memory of `vmMemory` MB, and a network
 #            only with the switch. The guest has the busybox of the image
-#            and no other program; the shell gets a function for each
-#            applet. A stop deletes the guest. The process ids of `pid` of
+#            and no other program, and a read-only root with no /bin/sh.
+#            Each command first mounts a tmpfs on /bin with busybox and a
+#            link for each applet, so `sh`, `#!/bin/sh`, and each applet
+#            work in child processes too. A stop deletes the guest. The process ids of `pid` of
 #            its channel are ids of the guest, so no kill goes to them.
 #
 # `check` tells if the host can give a level. `open` makes the handle of
@@ -35,8 +37,9 @@ namespace eval harness::isolate {
     # a kill reaches its children. macOS has none: a kill there reaches
     # only the processes of the pipeline.
     variable setsid [expr {[file executable /usr/bin/setsid] ? "/usr/bin/setsid" : ""}]
-    # A function for each applet of busybox, so a command can say `ls`.
-    variable vmPre {for a in $(/bin/busybox --list | /bin/busybox grep '^[a-z][a-z0-9_]*$'); do eval "$a() { /bin/busybox $a \"\$@\"; }"; done; }
+    # The setup of a guest: /bin as a tmpfs with busybox and its applets.
+    # The shell of the command is root in the guest.
+    variable vmPre {{ B=/bin/busybox; $B mkdir -p /tmp/.bb && $B cp $B /tmp/.bb/busybox && $B mount -t tmpfs bin /bin && /tmp/.bb/busybox cp /tmp/.bb/busybox /bin/busybox && /bin/busybox --install -s /bin && /bin/busybox rm -rf /tmp/.bb; } || { echo "the setup of the guest failed"; exit 125; }; unset B;}
 }
 
 # The reason that LEVEL is absent on this host, or "" when it is there.
@@ -153,7 +156,12 @@ proc harness::isolate::argv {h command dir {marker sh}} {
         }
         lappend lead /bin/sh
     } else {
-        set lead [list /bin/busybox sh]
+        set lead {}
+        if {[dict size [dict get $h env]] > 0} {
+            lappend lead /bin/busybox env
+            dict for {k v} [dict get $h env] { lappend lead $k=$v }
+        }
+        lappend lead /bin/busybox sh
     }
     if {$mode eq "all"} {
         # $0 is "sh", so a message of the shell names no marker.
@@ -194,7 +202,10 @@ proc harness::isolate::run {h command} {
             # One guest for each call, made here so that a stop can
             # delete it: the close of the channel does not end it
             # (beetlebugorg/ztcl#1330).
-            set opts [list -image $vmImage -memory $vmMemory -share [list [dict get $h dir] /mnt/share rw]]
+            # --mem sets the memory of the guest, in MB.
+            set mb $vmMemory
+            if {[dict get $h mem] ne ""} { set mb [expr {max(64, [dict get $h mem] / 1048576)}] }
+            set opts [list -image $vmImage -memory $mb -share [list [dict get $h dir] /mnt/share rw]]
             if {[dict get $h net]} { lappend opts -net nat }
             if {[catch {
                 set vm [ztcl::vm create {*}$opts]
@@ -291,8 +302,15 @@ proc harness::isolate::Pipe {cmd kind extra h} {
     set out ""
     Begin $kind $ch $extra $h
     set co [info coroutine]
+    variable Gone
     while 1 {
         yield
+        if {[info exists Gone($co)]} {
+            unset Gone($co)
+            catch {fconfigure $ch -blocking 0; ::close $ch}
+            set why [Done]
+            return [dict create code 137 output [harness::u::utf8 [string trimleft "[string trimright $out \n]\n$why" \n]]]
+        }
         set got [read $ch]
         if {$got ne ""} { set Seen($co) [clock milliseconds] }
         append out $got
@@ -382,10 +400,24 @@ proc harness::isolate::kill {co {why ""}} {
         prog { foreach p [pid $w] { catch {exec kill -KILL $p} } }
         sock { catch {::close $w} }
         vm {
+            # The end of the guest gives its channel no end of file:
+            # mark the run, and wake the coroutine, which closes it.
+            variable Gone
+            set Gone($co) 1
             catch {ztcl::vm delete $extra}
-            catch {fconfigure $w -blocking 0; ::close $w}
+            catch {fileevent $w readable {}}
+            after 0 [list harness::isolate::Wake $co $w]
         }
     }
+}
+
+# Resumes the coroutine CO of a killed guest, or closes its channel W
+# when the coroutine is gone.
+proc harness::isolate::Wake {co w} {
+    if {[llength [info commands $co]]} { catch {$co}; return }
+    variable Gone
+    unset -nocomplain Gone($co)
+    catch {fconfigure $w -blocking 0; ::close $w}
 }
 
 # The process groups of the processes whose command line has MARKER.

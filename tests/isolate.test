@@ -109,6 +109,27 @@ test isolate-12 {vm: the allow list holds in the guest} -constraints vm -body {
     list [runIn $h "echo a; rm -rf ."] [runIn $h "cat v.txt"]
 } -result {{0 {a; rm -rf .}} {126 {error: the run tool of this agent allows only: ls echo}}}
 
+test isolate-20 {vm: a script with #!/bin/sh runs, a child shell has the applets, and --env holds} -constraints vm -body {
+    set h [harness::isolate::open vm $wroot 0 all [dict create env {GREETING hi}]]
+    list [runIn $h {printf '#!/bin/sh\necho "$GREETING"; dirname /a/b; sh -c "echo x | tr x y"\n' > t.sh; chmod +x t.sh; ./t.sh; rm t.sh}] \
+        [runIn $h {command -v awk; echo "$GREETING"}]
+} -result {{0 {hi
+/a
+y}} {0 {/bin/awk
+hi}}}
+
+test isolate-21 {vm: a command with no output for the idle time ends} -constraints vm -body {
+    set h [harness::isolate::open vm $wroot 0 all {idle 2}]
+    set r [runIn $h {echo a; sleep 40}]
+    list [lindex $r 0] [string match "a*no output for 2 s*" [lindex $r 1]]
+} -result {137 1}
+
+test isolate-22 {vm: --mem sets the memory of the guest} -constraints vm -body {
+    set h [harness::isolate::open vm $wroot 0 all [dict create mem 268435456]]
+    set kb [lindex [runIn $h {head -1 /proc/meminfo | tr -s ' ' | cut -d' ' -f2}] 1]
+    expr {$kb > 150000 && $kb <= 262144}
+} -result 1
+
 test isolate-7 {an unknown level is refused} -body {
     harness::isolate::check cloud
 } -result {no isolation level "cloud": use one of none, process, vm}

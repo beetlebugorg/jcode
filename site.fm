@@ -16,6 +16,7 @@ pages {
     group Guides
     docs/guides/first-agent.md
     docs/guides/several-agents.md
+    docs/guides/vm.md
     docs/guides/coordinator.md
     docs/guides/passkey.md
     docs/guides/cost.md

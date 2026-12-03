@@ -30,7 +30,13 @@ The level needs Linux with Landlock, user namespaces, and cgroup v2. With ztcl 1
 
 ## vm
 
-Each command runs in a new guest of `ztcl::vm`: the signed guest image `ztcl-guest` (busybox), 512 MB of memory, and the work folder at `/mnt/share`. The guest starts in about half a second and ends after the command. The level needs KVM and the guest image in the store of `ztcl::vm`.
+Each command runs in a new guest of `ztcl::vm`: the signed guest image `ztcl-guest` (Linux with busybox), the memory of `--mem` (512 MB by default), and the work folder at `/mnt/share`. Before the command, roost mounts a tmpfs on `/bin` with busybox and a link for each applet, so `sh` and `#!/bin/sh` work. The guest ends after the command; a stop, an interrupt, or a timeout deletes it.
+
+The level needs KVM and the guest image in the store of `ztcl::vm` ([Run an agent in a VM](../guides/vm.md)). With ztcl 1.0.0-beta.7:
+
+- only the work folder is shared; `--write` has no effect;
+- the guest has no cgroups and no Landlock ([ztcl#1315](https://github.com/beetlebugorg/ztcl/issues/1315));
+- the close of the channel of a command does not end its guest, so roost deletes each guest itself ([ztcl#1330](https://github.com/beetlebugorg/ztcl/issues/1330)).
 
 ## --net
 

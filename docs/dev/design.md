@@ -86,6 +86,17 @@ The RP id is `localhost` and the origin is `http://localhost:PORT`. The checks a
 - The TUI is a line interface. `ztcl::vt` keeps the state of a terminal and does not draw on the terminal of the user.
 - No `ztcl.project`: its `name` key would be a second place of the working name. The tests run through `tools/test.sh`.
 
+## The level vm: what ztcl must fix
+
+From the live runs of the level `vm` (issue #2):
+
+1. The guest image has no `/bin/sh` and no links of the applets, and its root is read-only. A script with `#!/bin/sh` failed, and a child shell found no `tr` or `awk`. roost mounts a tmpfs on `/bin` with busybox and its links before each command. The image should have them.
+2. The image has busybox only: no git, no compiler, and no way to add a package. Most agents cannot build or test in the guest. A larger signed image, or a second share with tools of the host read-only, would help.
+3. Only the first share mounts (`EBUSY` for another folder), so `--write` cannot reach the guest.
+4. The close of the channel does not end the guest (ztcl#1330), and the delete of the guest gives the channel no end of file. roost deletes the guest and wakes the waiting coroutine itself.
+5. No cgroups and no Landlock in the guest (ztcl#1315).
+6. A runner built with `zig build` has no download for `image fetch` (`ZTCL VM UNAVAILABLE`). This was the cause of the refused fetch in round 2. A release runner has it.
+
 ## Decisions for the owner
 
 1. Merge ztcl#1319 and #1327. The sign-in and SigV4 wait for them.
