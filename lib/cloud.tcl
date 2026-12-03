@@ -260,7 +260,7 @@ tar xzf z.tgz
 for i in $(seq 120); do aws s3 cp --quiet "s3://@B@/jobs/$P/in/src.tgz" src.tgz && break; sleep 5; done
 mkdir -p src && tar xzf src.tgz -C src
 ./@NAME@/ztcl --allow file,channels,exec,socket,clock,event,thread,meter --net any \
-  --exec-env HOME=/root --exec-env PATH=@PATH@/usr/local/bin:/usr/bin:/bin --exec-env AWS_REGION=@R@ \
+  --exec-env HOME=/root --exec-env PATH=@PATH@/root/@NAME@:/usr/local/bin:/usr/bin:/bin --exec-env AWS_REGION=@R@ \
   --tclsh src/main.tcl --home /root worker --store s3://@B@ --job "$P" --dir /root/job
 ) > /root/worker.log 2>&1
 aws s3 cp --quiet /root/worker.log "s3://@B@/jobs/$P/out/worker.log"
