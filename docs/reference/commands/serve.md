@@ -25,7 +25,7 @@ The daemon writes its port to the file `port` of the state folder, and the clien
 
 | Option | Description |
 |---|---|
-| `--port N` | The port. The default is 7717; 0 takes a free port. |
+| `--port N` | The port. The default is 7717, or a free port when another program has 7717; 0 takes a free port. |
 | `--bind ADDRESS` | Only `127.0.0.1` and `localhost`: a passkey on another host needs HTTPS, and the daemon has no TLS server. |
 
 ## Errors

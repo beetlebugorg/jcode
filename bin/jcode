@@ -11,10 +11,13 @@
 # ZTCL and ZTK name the runners; the default is the name on the PATH.
 
 here=$(cd "$(dirname "$0")/.." && pwd)
-envs="--exec-env HOME=$HOME --exec-env PATH=$PATH"
+# A word in single quotes, for eval: a value with spaces (a PATH of
+# Windows) stays one word.
+quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+envs="--exec-env $(quote "HOME=$HOME") --exec-env $(quote "PATH=$PATH")"
 for v in AWS_PROFILE AWS_REGION AWS_DEFAULT_REGION AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE; do
     eval "val=\${$v:-}"
-    [ -n "$val" ] && envs="$envs --exec-env $v=$val"
+    [ -n "$val" ] && envs="$envs --exec-env $(quote "$v=$val")"
 done
 if [ "${1:-}" = gui ]; then
     shift
@@ -24,13 +27,12 @@ fi
 # daemon. With none, the launcher starts one in the background, with its
 # output in serve.log of the state folder. A ztcl program cannot start
 # a program that outlives it, so the launcher does this step.
-# JCODE_PORT is its port: 7717 by default, 0 for a free one.
+# JCODE_PORT is its port. The default is 7717, or a free port when
+# another program has 7717.
 run() {
-    # shellcheck disable=SC2086
-    "${ZTCL:-ztcl}" $limits --allow file,channels,exec,socket,clock,event,thread,meter,vm \
-        --net any \
-        --thread-mem "${THREAD_MEM:-17179869184}" --exec-timeout 7200000 $envs \
-        --tclsh "$here/main.tcl" --home "$HOME" "$@"
+    eval "\"\${ZTCL:-ztcl}\" $limits --allow file,channels,exec,socket,clock,event,thread,meter,vm \
+        --net any --thread-mem \"\${THREAD_MEM:-17179869184}\" --exec-timeout 7200000 $envs \
+        --tclsh \"\$here/main.tcl\" --home \"\$HOME\" \"\$@\""
 }
 chat=0
 case "${1:-}" in
@@ -49,11 +51,16 @@ if [ $chat = 1 ] && ! run ping 2>/dev/null; then
     state="$HOME/.local/state/jcode"
     mkdir -p "$state"
     echo "starting the daemon: log in $state/serve.log" >&2
-    nohup "$0" serve --port "${JCODE_PORT:-7717}" >> "$state/serve.log" 2>&1 < /dev/null &
+    if [ -n "${JCODE_PORT:-}" ]; then
+        nohup "$0" serve --port "$JCODE_PORT" >> "$state/serve.log" 2>&1 < /dev/null &
+    else
+        nohup "$0" serve >> "$state/serve.log" 2>&1 < /dev/null &
+    fi
+    pid=$!
     i=0
     until run ping 2>/dev/null; do
         i=$((i + 1))
-        if [ $i -gt 50 ]; then echo "jcode: the daemon did not start: see $state/serve.log" >&2; exit 1; fi
+        if [ $i -gt 50 ] || ! kill -0 $pid 2>/dev/null; then echo "jcode: the daemon did not start: see $state/serve.log" >&2; exit 1; fi
         sleep 0.2
     done
 fi

@@ -25,6 +25,11 @@ set ::have(ztk) 0
 # setsid, getent, /proc.
 set ::have(linux) [file exists /proc/self/stat]
 set ::have(setsid) [file executable /usr/bin/setsid]
+# ztcl has no coroutine on some targets (x86_64 macOS in 1.0.0-beta.8).
+# The agent loop needs one, so a test that needs it skips there.
+set ::have(coroutine) [expr {![catch {coroutine ::probeCo apply {{} {yield}}}]}]
+catch {rename ::probeCo {}}
+if {!$::have(coroutine)} { puts "this ztcl has no coroutine: each test that needs one skips" }
 set ::have(getent) [expr {[file executable /usr/bin/getent] || [file executable /bin/getent]}]
 while {[string match --* [lindex $argv 0]]} {
     switch -- [lindex $argv 0] {
@@ -57,6 +62,10 @@ proc test {name desc args} {
     } r opts]
     catch {uplevel #0 [dict get $o -cleanup]}
     set want [dict get $o -result]
+    if {$code == 1 && !$::have(coroutine) && [string match "*coroutine is not available*" $r]} {
+        incr ::skipped
+        return
+    }
     if {$code == 1} {
         incr ::failed
         puts "FAIL $name: $desc\n  error: $r\n  [string range [dict get $opts -errorinfo] 0 600]"

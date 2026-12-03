@@ -49,6 +49,7 @@ if {[llength $words] == 0 || $first in {-c --continue ls config}
     if {$chatState eq ""} {
         if {[catch {dict get [jcode::cli::parse {list} $home] state} chatState]} { stop $chatState 2 }
     }
+    set jcode::chat::state $chatState
     set code [catch {
         switch -- $first {
             ls { puts [jcode::chat::Ls [pwd]] }
@@ -72,7 +73,12 @@ switch [dict get $plan cmd] {
         if {$bind ni {127.0.0.1 localhost}} {
             stop "this version binds only 127.0.0.1: a passkey on another host needs HTTPS, and the daemon has no TLS server" 2
         }
-        if {[catch {jcode::daemon::start [dict get $plan state] 127.0.0.1 $port} r]} { stop $r }
+        if {[catch {jcode::daemon::start [dict get $plan state] 127.0.0.1 $port} r]} {
+            # With no --port, a port in use gives way to a free one: the
+            # clients read the port from the state folder.
+            if {[dict exists $plan port] || ![string match "*address already in use*" $r]
+                    || [catch {jcode::daemon::start [dict get $plan state] 127.0.0.1 0} r]} { stop $r }
+        }
         lassign $r srv code
         puts "$::jcode::NAME [set ::jcode::VERSION]: http://localhost:$::jcode::daemon::port/ state [dict get $plan state]"
         if {$code ne ""} { puts "one-time code for the first passkey: $code" }

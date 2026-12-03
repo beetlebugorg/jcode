@@ -246,7 +246,7 @@ proc jcode::chat::Render {e} {
                 read_file - list_files {
                     if {$ok} {
                         set n [llength [split [string trimright $body \n] \n]]
-                        return [list "$mark [jcode::u::line [lindex [split $body \n] 0] 120][expr {$name eq "write_file" ? "" : [C dim " · $n lines"]}]"]
+                        return [list "$mark [jcode::u::line [lindex [split $body \n] 0] 120][expr {$name eq "write_file" ? "" : [C dim " · $n [expr {$n == 1 ? "line" : "lines"}]"]}]"]
                     }
                 }
             }

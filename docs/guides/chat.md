@@ -40,7 +40,7 @@ Type the answer.
 | `jcode ls` | The agents. A `*` marks the agents of the current folder. |
 | `jcode config` | The settings. `jcode config KEY VALUE` sets one. |
 
-The launcher `bin/jcode` starts the daemon in the background when none runs, with its output in `serve.log` of the [state folder](../reference/state-folder.md). `JCODE_PORT` sets its port: 7717 by default, 0 for a free one. The program of `ztcl build` cannot start the daemon: start it yourself with `jcode serve > jcode.log 2>&1 &`.
+The launcher `bin/jcode` starts the daemon in the background when none runs, with its output in `serve.log` of the [state folder](../reference/state-folder.md). `JCODE_PORT` sets its port. The default is 7717, or a free port when another program has 7717. The program of `ztcl build` cannot start the daemon: start it yourself with `jcode serve > jcode.log 2>&1 &`.
 
 Ctrl-C ends the chat. The agent keeps running, and `jcode -c` opens it again.
 
