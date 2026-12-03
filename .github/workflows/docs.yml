@@ -40,6 +40,7 @@ jobs:
       - name: Make the pictures
         run: |
           mkdir -p "$RUNNER_TEMP/shots"
+          ztcl --allow tui,file,channels tools/ux-mock.tcl
           TMPDIR="$RUNNER_TEMP/shots" node tools/shots.mjs "$(command -v google-chrome)" "$(command -v ztcl)" docs/images
       - name: Build the site
         run: '"$RUNNER_TEMP/fm/build/flight-manual" build -strict _site'

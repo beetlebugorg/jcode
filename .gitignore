@@ -13,3 +13,4 @@ docs/images/
 *.jpeg
 *.gif
 *.webp
+docs/dev/ux/*.svg
