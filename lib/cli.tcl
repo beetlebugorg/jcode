@@ -11,7 +11,13 @@
 namespace eval jcode::cli {}
 
 proc jcode::cli::usage {} {
-    string map [list %P $::jcode::NAME] {usage: %P COMMAND ...
+    string map [list %P $::jcode::NAME] {usage: %P [TEXT] | %P -c | %P ls | %P config [KEY [VALUE]]
+  %P                                    a chat with a new agent in this folder
+  %P "fix the failing test"             the same, with a first message
+  %P -c                                 the chat of the last agent of this folder
+  %P ls                                 the agents, this folder first
+  %P config [KEY [VALUE]]               the settings: model, isolation, run
+       %P COMMAND ...
   %P serve [--port N]                   run the daemon (127.0.0.1 only)
   %P start --dir D --model M --brief FILE [--isolation none|process|vm] [--net]
         [--run off|all|WORD,WORD] [--max-turns N] [--max-tokens N] [--max-out N]
@@ -31,6 +37,11 @@ States: running, asks, done, stalled, failed (send goes on), capped, stopped.
   %P tui                                the terminal client
   %P gui                                the window client (ztk)
 Options of each command: --state DIR (the state folder).}
+}
+
+# The commands of the API, for main.tcl: another first word is a chat.
+proc jcode::cli::commands {} {
+    list serve start list send read wait stop tui gui help tail ask interrupt cost diff
 }
 
 # Reads ARGV into a plan: a dict with cmd, state, and the options.

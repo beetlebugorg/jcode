@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: MIT
+#
+# The chat of a person, in its line form: the rows of the entries, the
+# settings, and the input lines. Plain output, with no colors.
+
+set jcode::chat::color 0
+
+test chat-1 {a tool call and its result are a row and a mark, and an edit shows its lines} -body {
+    set jcode::chat::pending {}
+    concat [jcode::chat::Render {n 1 kind tool text {edit_file {"path":"a.sh","old":"x\ny","new":"z"}}}] \
+        [jcode::chat::Render {n 2 kind result text {ok: replaced 1 occurrence in a.sh}}]
+} -result {{  ▸ edit_file a.sh} {  ✓ replaced 1 occurrence in a.sh} {    -x} {    -y} {    +z}}
+
+test chat-2 {a failed command shows its first 12 lines and the count of the rest} -body {
+    set jcode::chat::pending {}
+    jcode::chat::Render {n 1 kind tool text {run {"command":"make"}}}
+    set out [join [lmap i {1 2 3 4 5 6 7 8 9 10 11 12 13 14 15} { set i }] \n]
+    set r [jcode::chat::Render [list n 2 kind result text "error: exit 2\n$out"]]
+    list [lindex $r 0] [llength $r] [lindex $r end]
+} -result {{  ✗ exit 2} 14 {    … 3 more lines}}
+
+test chat-3 {the echo of a line of this chat is not shown again, and agent text has no control characters} -body {
+    set jcode::chat::sent {hi}
+    list [jcode::chat::Render {n 1 kind user text {coordinator: hi}}] \
+        [jcode::chat::Render [list n 2 kind agent text "a\033\[2Jb\nsecond"]]
+} -result {{} {{agent a [2Jb} {    second}}}
+
+test chat-4 {jcode config shows, sets, and refuses a bad value} -body {
+    set h [tmpdir chathome]
+    set a [jcode::chat::ConfigCmd $h {isolation vm}]
+    set b [jcode::chat::ConfigCmd $h {isolation}]
+    set c [catch {jcode::chat::ConfigCmd $h {isolation cloud}} e]
+    set d [catch {jcode::chat::ConfigCmd $h {colour red}} f]
+    list $a $b $c $e $d $f
+} -result {{isolation = vm} vm 1 {isolation is none, process, or vm} 1 {no setting "colour": use one of model, isolation, run}}
+
+test chat-5 {Esc then Enter is /interrupt, and /quit ends the chat} -body {
+    set calls {}
+    rename jcode::cli::call realCall
+    proc jcode::cli::call {state method path {body ""}} { lappend ::calls "$method $path"; return {} }
+    set jcode::chat::id a9
+    set r [list [jcode::chat::Input "\x1b"] [jcode::chat::Input "/quit"]]
+    rename jcode::cli::call {}
+    rename realCall jcode::cli::call
+    list $r $calls
+} -result {{0 1} {{POST /api/agents/a9/interrupt}}}

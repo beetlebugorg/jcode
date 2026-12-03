@@ -22,6 +22,7 @@ pages {
     docs/how-it-works.md
     docs/platforms.md
     group Guides
+    docs/guides/chat.md
     docs/guides/first-agent.md
     docs/guides/several-agents.md
     docs/guides/vm.md

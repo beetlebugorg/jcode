@@ -12,8 +12,14 @@ You need Linux, git, and AWS credentials for Bedrock. [Install](https://beetlebu
 
 ```sh
 git clone https://github.com/beetlebugorg/jcode && cd jcode
-ztcl build && export PATH="$PWD/build:$PATH"
-jcode serve > jcode.log 2>&1 &
+export PATH="$PWD/bin:$PATH"
+cd ~/src/hello
+jcode "hello.sh should take a name; with none it says hello, world"
+```
+
+The first `jcode` asks for the model and the isolation level, starts the daemon in the background, and opens a chat with a new agent in the folder. A coordinator uses the commands:
+
+```sh
 jcode start --dir ~/src/hello --model us.amazon.ergo-1.0 --brief brief.md --isolation process --run all
 jcode wait a1
 jcode read a1

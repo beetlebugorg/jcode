@@ -20,6 +20,24 @@ if [ "${1:-}" = gui ]; then
     shift
     exec "${ZTK:-ztk}" --allow socket,channels,file,clock,event "$here/gui/main.tcl" --home "$HOME" "$@"
 fi
+# The chat (`jcode`, `jcode TEXT`, `jcode -c`, `jcode ls`) needs a
+# daemon. With none, the launcher starts one in the background, with its
+# output in serve.log of the state folder. A ztcl program cannot start
+# a program that outlives it, so the launcher does this step.
+# JCODE_PORT is its port: 7717 by default, 0 for a free one.
+run() {
+    # shellcheck disable=SC2086
+    "${ZTCL:-ztcl}" $limits --allow file,channels,exec,socket,clock,event,thread,meter,vm \
+        --net any \
+        --thread-mem "${THREAD_MEM:-17179869184}" --exec-timeout 7200000 $envs \
+        --tclsh "$here/main.tcl" --home "$HOME" "$@"
+}
+chat=0
+case "${1:-}" in
+    "" | -c | --continue | ls) chat=1 ;;
+    serve | start | list | send | read | wait | stop | tui | help | tail | ask | interrupt | cost | diff | config | ping | -*) ;;
+    *) chat=1 ;;
+esac
 # The count of process threads (one for each agent with a command to
 # run) has a limit of the runner: 8 in ztcl 1.0.0-beta.7 with no flag,
 # and the flag --threads-process in later builds.
@@ -27,8 +45,16 @@ limits=""
 if "${ZTCL:-ztcl}" --help 2>&1 | grep -q -- --threads-process; then
     limits="--threads-process ${THREADS_PROCESS:-64}"
 fi
-# shellcheck disable=SC2086
-exec "${ZTCL:-ztcl}" $limits --allow file,channels,exec,socket,clock,event,thread,meter,vm \
-    --net any \
-    --thread-mem "${THREAD_MEM:-17179869184}" --exec-timeout 7200000 $envs \
-    --tclsh "$here/main.tcl" --home "$HOME" "$@"
+if [ $chat = 1 ] && ! run ping 2>/dev/null; then
+    state="$HOME/.local/state/jcode"
+    mkdir -p "$state"
+    echo "starting the daemon: log in $state/serve.log" >&2
+    nohup "$0" serve --port "${JCODE_PORT:-7717}" >> "$state/serve.log" 2>&1 < /dev/null &
+    i=0
+    until run ping 2>/dev/null; do
+        i=$((i + 1))
+        if [ $i -gt 50 ]; then echo "jcode: the daemon did not start: see $state/serve.log" >&2; exit 1; fi
+        sleep 0.2
+    done
+fi
+run "$@"

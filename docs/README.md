@@ -10,8 +10,16 @@ You give an agent a brief and a work folder. jcode runs the loop of model calls 
 
 ## In one minute
 
+In a folder of your code, chat with an agent ([Chat in a terminal](guides/chat.md)):
+
 ```sh
-jcode serve > jcode.log 2>&1 &
+cd ~/src/hello
+jcode "hello.sh should take a name; with none it says hello, world"
+```
+
+A coordinator uses the commands ([Run your first agent](guides/first-agent.md)):
+
+```sh
 jcode start --dir hello --model us.amazon.ergo-1.0 --brief brief.md --run all
 jcode wait a1
 jcode read a1

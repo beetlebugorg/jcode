@@ -249,7 +249,7 @@ test agent-21 {a state folder of version 0 loads: a running agent goes on, and a
 
 test agent-22 {the usage text keeps its placeholders} -body {
     set u [jcode::cli::usage]
-    list [string match "*--check NAME=COMMAND*" $u] [string match "*--branch NAME*" $u] [string match "usage: $::jcode::NAME COMMAND*" $u]
+    list [string match "*--check NAME=COMMAND*" $u] [string match "*--branch NAME*" $u] [string match "usage: $::jcode::NAME \\\[TEXT\\\]*" $u]
 } -result {1 1 1}
 
 test agent-23 {a reply that stops at the output cap with no text and no tool call gets a larger cap, not a nudge} -body {

@@ -5,7 +5,7 @@
 # each other command is one call of the API of the daemon.
 
 set here [file dirname [file normalize [info script]]]
-foreach f {name util paths isolate tools sigv4 provider agent http daemon cbor sig webauthn web cli tui} {
+foreach f {name util paths isolate tools sigv4 provider agent http daemon cbor sig webauthn web cli tui chat} {
     source [file join $here lib $f.tcl]
 }
 
@@ -24,8 +24,40 @@ if {[lindex $argv 0] eq "--home"} {
     set home $::env(HOME)
 }
 set jcode::provider::home $home
-if {[llength $argv] == 0 || [lindex $argv 0] in {help -h --help}} {
+if {[lindex $argv 0] in {help -h --help}} {
     puts [jcode::cli::usage]
+    exit 0
+}
+
+# The chat of a person: `jcode`, `jcode TEXT`, `jcode -c`, `jcode ls`,
+# and `jcode config`. Each other first word is a command of the API.
+set chatState ""
+set plain 0
+set words {}
+for {set i 0} {$i < [llength $argv]} {incr i} {
+    set w [lindex $argv $i]
+    if {$w eq "--state"} { set chatState [lindex $argv [incr i]] } elseif {$w eq "--plain"} { set plain 1 } else { lappend words $w }
+}
+set first [lindex $words 0]
+if {$first eq "ping"} {
+    # For bin/jcode: exit 0 when a daemon answers.
+    if {$chatState eq ""} { set chatState [dict get [jcode::cli::parse {list} $home] state] }
+    exit [catch {jcode::cli::call $chatState GET /api/agents}]
+}
+if {[llength $words] == 0 || $first in {-c --continue ls config}
+        || ($first ni [jcode::cli::commands] && ![string match -* $first])} {
+    if {$chatState eq ""} {
+        if {[catch {dict get [jcode::cli::parse {list} $home] state} chatState]} { stop $chatState 2 }
+    }
+    set code [catch {
+        switch -- $first {
+            ls { puts [jcode::chat::Ls [pwd]] }
+            config { puts [jcode::chat::ConfigCmd $home [lrange $words 1 end]] }
+            -c - --continue { jcode::chat::run $chatState $home continue "" $plain }
+            default { jcode::chat::run $chatState $home new [join $words " "] $plain }
+        }
+    } e]
+    if {$code} { stop $e }
     exit 0
 }
 if {[catch {jcode::cli::parse $argv $home} plan]} { stop $plan 2 }
