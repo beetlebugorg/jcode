@@ -4,7 +4,7 @@
 # one HTTP port on 127.0.0.1 for the API, the web page, and the sign-in.
 #
 # The state folder holds: token (mode 0600, the key of the command line),
-# port (the port of the running daemon), config.json, agents/, and
+# port and pid (of the running daemon), config.json, agents/, and
 # passkeys.json. The daemon refuses each request with a Host other than
 # localhost or 127.0.0.1 of its port, against DNS rebinding.
 #
@@ -68,6 +68,7 @@ proc harness::daemon::start {state addr port} {
     set srv [harness::http::serve $addr $port harness::daemon::Handle]
     set ::harness::daemon::port [lindex [fconfigure $srv -sockname] 2]
     harness::u::spit [file join $state port] $::harness::daemon::port
+    harness::u::spit [file join $state pid] [pid]
     set code [harness::web::init $state [origin]]
     return [list $srv $code]
 }
