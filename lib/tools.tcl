@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The tools of an agent: read_file, write_file, edit_file, list_files,
 # search, run, check, finish, and ask_coordinator. `specs` gives the tool list of the

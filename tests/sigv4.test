@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The tests of SigV4 with the published test vectors of AWS: the
 # get-vanilla, post-vanilla, and get-vanilla-query-order-key-case cases

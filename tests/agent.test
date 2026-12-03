@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The agent loop in this process with the fake provider: the caps, a
 # question and its answer, a message while the agent runs, a stop, and a

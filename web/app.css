@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSD-2-Clause */
+/* SPDX-License-Identifier: MIT */
 /* The style of the web page. */
 body { font: 15px/1.4 system-ui, sans-serif; margin: 0; color: #1d1d1f; background: #fafafa; }
 header { display: flex; justify-content: space-between; align-items: center; padding: 8px 16px; background: #24323f; color: #fff; }

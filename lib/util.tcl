@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # Small helpers that the other files share: random bytes from the system,
 # base64url, the time, files that are written in one step, the JSON

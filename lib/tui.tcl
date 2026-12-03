@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The terminal client: a line interface on plain terminal output. It
 # uses the API of the command line (harness::cli::call). `ztcl::vt` keeps

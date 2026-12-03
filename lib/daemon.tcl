@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The daemon: one process with an event loop that runs the agents, and
 # one HTTP port on 127.0.0.1 for the API, the web page, and the sign-in.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The server checks of WebAuthn (Level 2) for one relying party, with no
 # host access. `register` checks a new passkey and gives its record.

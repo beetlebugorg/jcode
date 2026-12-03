@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The command line. `parse` reads the words into a plan dict with no
 # host access. The other commands are clients of the daemon: they read

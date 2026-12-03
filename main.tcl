@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The start of the program. lib/cli.tcl reads the command line. `serve`
 # runs the daemon and its event loop; `tui` runs the terminal client;

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The name and the version of the program. The name is a working name.
 # This constant and the name of the folder are the two places that hold

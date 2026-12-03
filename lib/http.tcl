@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # A small HTTP/1.1 server and client. The server reads each request with
 # events, with caps on the head (16 KiB), the body (1 MiB), and the time

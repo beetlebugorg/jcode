@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # Runs the offline tests with the capabilities that they need. The
 # thread memory limit of 256 MiB is the limit of the test of the

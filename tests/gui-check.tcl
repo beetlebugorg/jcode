@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The headless check of the window client, in `ztk --headless`. The
 # arguments: the state folder of a running daemon with the agent a1.

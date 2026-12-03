@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The test runner: a small `test` command in the form of tcltest
 # (-setup, -body, -cleanup, -result, -match exact|glob|regexp), and a

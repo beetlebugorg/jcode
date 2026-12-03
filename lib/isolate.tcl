@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The isolation of the tools of an agent: one interface, one backend for
 # each level. The level applies to the run tool. The file tools always

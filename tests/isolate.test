@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The isolation levels that this host gives. Each test of a level runs
 # only when `check` finds the level. The test of the level vm checks

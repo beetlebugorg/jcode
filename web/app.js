@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause
+// SPDX-License-Identifier: MIT
 //
 // The logic of the web page. It signs in with a passkey (WebAuthn), then
 // reads the agents through the API of the daemon with the session cookie

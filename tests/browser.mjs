@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause
+// SPDX-License-Identifier: MIT
 //
 // The test of the web page in a real browser: headless Chromium, driven
 // over the DevTools protocol on --remote-debugging-pipe (fd 3 and 4,

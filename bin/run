@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The launcher. It starts main.tcl in the ztcl runner with the
 # capabilities of the program, and gives the programs of `exec` the

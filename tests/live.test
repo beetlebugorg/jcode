@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The smoke test with AWS Bedrock. It runs only with LIVE=1 in
 # tools/test.sh: it makes two or three model calls of at most 300

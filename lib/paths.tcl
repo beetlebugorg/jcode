@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The path check of the file tools. Each path of an agent is relative to
 # its work folder. `resolve` joins the path to the folder, walks it one

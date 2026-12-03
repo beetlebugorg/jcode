@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The checks of WebAuthn with vectors that the test makes: a passkey of
 # Ed25519 (signed with `ztcl::crypto sign`) and of ES256 (signed with

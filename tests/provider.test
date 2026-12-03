@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The transports of Bedrock with a stub of the aws program: the call of
 # the aws CLI, the credentials of `aws configure export-credentials`,

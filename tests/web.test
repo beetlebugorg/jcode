@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The web routes of the daemon as a process: the page and its headers,
 # the redirect to localhost, the one-time code, the Origin check, and a

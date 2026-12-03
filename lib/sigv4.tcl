@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # AWS Signature Version 4 in Tcl, and the HTTPS transport of Bedrock.
 #

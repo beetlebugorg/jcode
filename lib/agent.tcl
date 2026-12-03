@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The agents of the daemon. An agent is a loop of model calls and tool
 # calls in a coroutine of the event loop, so many agents run at one time

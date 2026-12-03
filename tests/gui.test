@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The window client in `ztk --headless` against a daemon of the test
 # (tests/gui-check.tcl). It runs when tools/test.sh finds ztk.

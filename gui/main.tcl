@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The window client in ztk: the agent list with the state and the
 # isolation level of each agent, the transcript of the selected agent,

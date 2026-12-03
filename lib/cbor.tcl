@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # A small CBOR reader (RFC 8949) for WebAuthn, and a writer for the
 # tests. The reader takes a byte string and gives a tagged value:

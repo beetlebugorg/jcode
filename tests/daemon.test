@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: MIT
 #
 # The daemon as a process: the command line (start, list, send, read,
 # wait, stop), the refusals of the API, and a restart. The daemon
