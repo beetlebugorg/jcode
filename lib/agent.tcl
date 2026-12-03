@@ -44,7 +44,7 @@ namespace eval jcode::agent {
         max_out int in int out int cache_read int cache_write int created int updated int seq int
         nudges int model_ms int tool_ms int idle_ms int paused int idle_timeout int exec_timeout int mem string
         write string env string checks string base string
-        job string instance string instance_type string launched int deadline int instance_usd string interrupts int saves string rseq int max_usd string price string}}
+        job string instance string instance_type string launched int deadline int instance_usd string interrupts int saves string rseq int max_usd string price string market string}}
     variable resumable {asks done stalled failed}
     # The retries of a model call that failed in a way that can pass
     # (throttling, a server error, the network), with a wait of
@@ -85,7 +85,7 @@ proc jcode::agent::init {stateRoot} {
         }
         set A($id) [dict merge {cache_read 0 cache_write 0 report "" updated 0 nudges 0 model_ms 0 tool_ms 0 idle_ms 0 paused 0
             idle_timeout 300 exec_timeout 1800 mem "" write {} env {} checks {} base ""
-            job "" instance "" instance_type "" launched 0 deadline 0 instance_usd "" interrupts 0 saves {} rseq 0 max_usd "" price {}} $m]
+            job "" instance "" instance_type "" launched 0 deadline 0 instance_usd "" interrupts 0 saves {} rseq 0 max_usd "" price {} market spot} $m]
         # The states of version 0.
         switch [dict get $A($id) state] {
             waiting { dict set A($id) state [expr {[dict get $A($id) question] ne "" ? "asks" : "stalled"}] }
@@ -241,7 +241,7 @@ proc jcode::agent::start {opts} {
         max_out [dict get $o max_out] in 0 out 0 cache_read 0 cache_write 0 created [jcode::u::now] \
         updated [jcode::u::now] seq 0 nudges 0 model_ms 0 tool_ms 0 idle_ms 0 paused 0 \
         job "" instance "" instance_type "" launched 0 deadline 0 instance_usd "" interrupts 0 saves {} rseq 0 \
-        max_usd [dict get $o max_usd] price [dict get $o price]]
+        max_usd [dict get $o max_usd] price [dict get $o price] market ""]
     foreach k {idle_timeout exec_timeout mem write env checks base} { dict set A($id) $k [dict get $o $k] }
     set M($id) {}
     set Iso($id) $iso
@@ -275,12 +275,12 @@ proc jcode::agent::StartCloud {o dir} {
         base [dict get $c base] job [dict get $c job] instance [dict get $c instance] instance_type [dict get $c instance_type] \
         launched [dict get $c launched] deadline [dict get $c deadline] instance_usd "" interrupts 0 \
         saves [expr {[dict exists $o save] ? [dict keys [dict get $o save]] : {}}] rseq 0 \
-        max_usd [dict get $o max_usd] price [dict get $o price]]
+        max_usd [dict get $o max_usd] price [dict get $o price] market [dict get $c market]]
     set M($id) {}
     jcode::u::spit [file join [Dir $id] brief.txt] [dict get $o brief] 0o600
     SaveMeta $id
     Log $id brief [dict get $o brief]
-    Log $id note "cloud: the instance [dict get $c instance] ([dict get $c instance_type]) runs the job; time limit [expr {([dict get $c deadline] - [dict get $c launched]) / 60}] min"
+    Log $id note "cloud: the instance [dict get $c instance] ([dict get $c instance_type], [dict get $c market]) runs the job; time limit [expr {([dict get $c deadline] - [dict get $c launched]) / 60}] min"
     jcode::cloud::watch $id
     return $id
 }

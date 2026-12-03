@@ -38,6 +38,8 @@ namespace eval jcode::cloud {
         cache {} path {}
         max_instances 8 day_usd 20 limit_s 7200 poll_ms 2000 reap_ms 300000 answer_s 1800
         prices {c7g.2xlarge 0.12 t4g.micro 0.004 t4g.small 0.007 t4g.medium 0.014}
+        prices_on_demand {c7g.2xlarge 0.29 t4g.micro 0.0084 t4g.small 0.0168 t4g.medium 0.0336 c7a.8xlarge 1.642}
+        market spot spot_vcpu ""
         ztcl_version 1.0.0-beta.8
         ztcl_sha256 "" disk_gb 30}
     variable conf {}
@@ -193,7 +195,7 @@ proc jcode::cloud::runCmd {o out} {
     set p jobs/[dict get $c job]/out
     set store [Store]
     file mkdir $out
-    puts "jcode: $inst ([dict get $c instance_type]) runs the command; time limit [expr {([dict get $c deadline] - [dict get $c launched]) / 60}] min"
+    puts "jcode: $inst ([dict get $c instance_type], [dict get $c market]) runs the command; time limit [expr {([dict get $c deadline] - [dict get $c launched]) / 60}] min"
     flush stdout
     set shown 0
     set code ""
@@ -232,7 +234,7 @@ proc jcode::cloud::runCmd {o out} {
         catch {terminate $inst}
     }
     set secs [expr {[clock seconds] - [dict get $c launched]}]
-    puts "jcode: exit $code; the instance ran [expr {($secs + 59) / 60}] min and cost [Usd [dict get $c instance_type] $secs] USD"
+    puts "jcode: exit $code; the instance ran [expr {($secs + 59) / 60}] min and cost [Usd [dict get $c instance_type] $secs [dict get $c market]] USD"
     if {![string is integer -strict $code]} { set code 125 }
     return $code
 }
@@ -337,22 +339,33 @@ proc jcode::cloud::Launch {type deadline} {
     set ud [file join [Tmp] ud-[pid]-[incr ::jcode::cloud::seq].sh]
     set tags "\[{Key=jcode,Value=1},{Key=jcode:deadline,Value=$deadline}\]"
     # TYPE and SUBNET are lists. The launch takes the first pair of a type
-    # and a zone with capacity, in the order of the types.
+    # and a zone with capacity, in the order of the types. The market
+    # spot-then-on-demand tries each pair on Spot first, then each pair
+    # on demand. A Spot launch that does not fit in the Spot quota is
+    # not tried.
+    variable market
+    set m [expr {[info exists market] && $market ne "" ? $market : [dict get $conf market]}]
+    set markets [expr {$m eq "spot-then-on-demand" ? {spot on-demand} : [list $m]}]
     set tried {}
+    set why ""
     try {
-        foreach t $type {
-            jcode::u::spit $ud [UserData $deadline [Arch $t]] 0o600
-            foreach subnet [dict get $conf subnet] {
-                if {![catch {LaunchIn $subnet $t $ud $tags} r]} {
-                    set id [dict get [lindex [dict get [jcode::u::parse $r] Instances] 0] InstanceId]
-                    return [dict create id $id prefix [dict get $conf worker_role_id]:$id type $t]
+        foreach mk $markets {
+            foreach t $type {
+                if {$mk eq "spot" && [set q [SpotRoom $t]] ne ""} { set why $q; lappend tried $t/spot; continue }
+                jcode::u::spit $ud [UserData $deadline [Arch $t]] 0o600
+                foreach subnet [dict get $conf subnet] {
+                    if {![catch {LaunchIn $subnet $t $ud $tags $mk} r]} {
+                        set id [dict get [lindex [dict get [jcode::u::parse $r] Instances] 0] InstanceId]
+                        return [dict create id $id prefix [dict get $conf worker_role_id]:$id type $t market $mk]
+                    }
+                    if {[string match *MaxSpotInstanceCountExceeded* $r]} { set why "the Spot vCPU quota is full"; lappend tried $t/spot; break }
+                    if {![string match *InsufficientInstanceCapacity* $r] && ![string match *Unsupported* $r]} { error $r }
+                    lappend tried $t/$subnet/$mk
                 }
-                if {![string match *InsufficientInstanceCapacity* $r] && ![string match *Unsupported* $r]} { error $r }
-                lappend tried $t/$subnet
             }
         }
     } finally { file delete $ud }
-    error "no Spot capacity for [join $tried {, }]"
+    error "no capacity for [join $tried {, }][expr {$why ne "" ? ": $why" : ""}]"
 }
 
 # The architecture of an instance type: a family with a g after its
@@ -361,17 +374,17 @@ proc jcode::cloud::Arch {type} {
     expr {[regexp {^[a-z]+[0-9]+g[a-z]*\.} $type] ? "aarch64" : "x86_64"}
 }
 
-proc jcode::cloud::LaunchIn {subnet type ud tags} {
+proc jcode::cloud::LaunchIn {subnet type ud tags {market spot}} {
     variable conf
     variable disk
+    set mo [expr {$market eq "spot" ? [list --instance-market-options {MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}}] : {}}]
     set ami [expr {[Arch $type] eq "aarch64" ? "arm64" : "x86_64"}]
     set gb [expr {[info exists disk] && $disk ne "" ? $disk : [dict get $conf disk_gb]}]
     set r [Aws ec2 run-instances --image-id resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-$ami \
             --block-device-mappings "DeviceName=/dev/xvda,Ebs={VolumeSize=$gb,VolumeType=gp3,DeleteOnTermination=true}" \
             --instance-type $type --count 1 --iam-instance-profile Name=jcode-worker \
             --subnet-id $subnet --security-group-ids [dict get $conf security_group] \
-            --instance-market-options {MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}} \
-            --instance-initiated-shutdown-behavior terminate \
+            {*}$mo --instance-initiated-shutdown-behavior terminate \
             --metadata-options HttpTokens=required,HttpPutResponseHopLimit=1,HttpEndpoint=enabled \
             --tag-specifications "ResourceType=instance,Tags=$tags" "ResourceType=volume,Tags=$tags" --user-data file://$ud]
     return $r
@@ -423,7 +436,7 @@ proc jcode::cloud::instances {} {
             set m [jcode::u::parse [jcode::u::slurp $f]]
             if {![Alive [dict get $m pid]]} continue
             lappend out [dict create id [dict get $m id] job [dict get $m job] type [dict get $m type] \
-                deadline [dict get $m deadline] state running]
+                deadline [dict get $m deadline] state running market spot]
         }
         return $out
     }
@@ -436,7 +449,7 @@ proc jcode::cloud::instances {} {
             foreach tag [dict get $i Tags] { dict set t [dict get $tag Key] [dict get $tag Value] }
             lappend out [dict create id [dict get $i InstanceId] job [expr {[dict exists $t jcode:job] ? [dict get $t jcode:job] : ""}] \
                 type [dict get $i InstanceType] deadline [expr {[dict exists $t jcode:deadline] ? [dict get $t jcode:deadline] : 0}] \
-                state [dict get $i State Name]]
+                state [dict get $i State Name] market [expr {[dict exists $i InstanceLifecycle] ? [dict get $i InstanceLifecycle] : "on-demand"}]]
         }
     }
     return $out
@@ -484,14 +497,51 @@ proc jcode::cloud::ReapTick {} {
 # --- The daemon side of an agent ----------------------------------
 
 # The USD of an instance of TYPE for SECONDS.
-proc jcode::cloud::Usd {type seconds} {
+proc jcode::cloud::Usd {type seconds {market spot}} {
     variable conf
-    set p [expr {[dict exists $conf prices $type] ? double([dict get $conf prices $type]) : 0.0}]
+    set k [expr {$market eq "on-demand" ? "prices_on_demand" : "prices"}]
+    set p [expr {[dict exists $conf $k $type] ? double([dict get $conf $k $type]) : 0.0}]
     format %.4f [expr {$p * $seconds / 3600.0}]
 }
 
 # Refuses a start past the count of instances or the USD of today.
-proc jcode::cloud::Limits {type} {
+# The vCPU of an instance type, from its size: a nano to a large has 2
+# (a t4g up to large), an xlarge 4, and an Nxlarge 4N.
+proc jcode::cloud::Vcpu {type} {
+    set size [lindex [split $type .] 1]
+    if {$size in {nano micro small medium large}} { return 2 }
+    if {$size eq "xlarge"} { return 4 }
+    if {[regexp {^([0-9]+)xlarge$} $size -> n]} { return [expr {4 * $n}] }
+    if {$size eq "metal"} { return 192 }
+    error "no vCPU count for the type $type"
+}
+
+# Empty when a Spot instance of TYPE fits in the Spot vCPU quota, else
+# the reason. The quota is `spot_vcpu` of the config, or the Service
+# Quota L-34B43A08 (read once for each daemon). The count is the vCPU of
+# the running Spot instances of jcode: other Spot instances of the
+# account also count against the quota, so keep `spot_vcpu` below it
+# when there are some.
+proc jcode::cloud::SpotRoom {type} {
+    variable conf
+    variable quota
+    if {[dict get $conf driver] eq "fake"} { return "" }
+    # With no quota or no list of instances, the launch goes on, and AWS
+    # refuses it when the quota is full.
+    if {[dict get $conf spot_vcpu] ne ""} {
+        set quota [dict get $conf spot_vcpu]
+    } elseif {![info exists quota]} {
+        if {[catch {jcode::u::parse [Aws service-quotas get-service-quota --service-code ec2 --quota-code L-34B43A08]} r]} { return "" }
+        set quota [expr {int([dict get $r Quota Value])}]
+    }
+    if {[catch {instances} all]} { return "" }
+    set used 0
+    foreach i $all { if {[dict get $i market] eq "spot"} { incr used [Vcpu [dict get $i type]] } }
+    if {$used + [Vcpu $type] > $quota} { return "the Spot quota is $quota vCPU, and jcode runs $used vCPU of Spot" }
+    return ""
+}
+
+proc jcode::cloud::Limits {type {market spot}} {
     variable conf
     set n [llength [instances]]
     if {$n >= [dict get $conf max_instances]} {
@@ -506,12 +556,16 @@ proc jcode::cloud::Limits {type} {
         if {[dict get $m instance_usd] ne ""} {
             set usd [expr {$usd + [dict get $m instance_usd]}]
         } else {
-            set usd [expr {$usd + [Usd [dict get $m instance_type] [expr {[dict get $m deadline] - [dict get $m launched]}]]}]
+            set usd [expr {$usd + [Usd [dict get $m instance_type] [expr {[dict get $m deadline] - [dict get $m launched]}] [dict get $m market]]}]
         }
     }
     # TYPE is a list: the cost of the dearest one counts.
     set next 0.0
-    foreach t $type { set next [expr {max($next, [Usd $t [dict get $conf limit_s]])}] }
+    foreach t $type {
+        foreach mk [expr {$market eq "spot-then-on-demand" ? {spot on-demand} : [list $market]}] {
+            set next [expr {max($next, [Usd $t [dict get $conf limit_s] $mk])}]
+        }
+    }
     if {$usd + $next > [dict get $conf day_usd]} {
         error "the instances of today can cost [format %.2f [expr {$usd + $next}]] USD with this one, past `day_usd` [dict get $conf day_usd]"
     }
@@ -580,8 +634,11 @@ proc jcode::cloud::begin {id o} {
     variable conf
     variable src
     variable disk
+    variable market
     set o [dict merge {model "" brief "" run off max_turns 0 max_tokens 0 max_out 0 idle_timeout 0 exec_timeout 0
-        command "" script "" result "" limit_s "" disk_gb ""} $o]
+        command "" script "" result "" limit_s "" disk_gb "" market ""} $o]
+    set market [expr {[dict get $o market] ne "" ? [dict get $o market] : [dict get $conf market]}]
+    if {$market ni {spot on-demand spot-then-on-demand}} { error "a bad market \"$market\": use spot, on-demand, or spot-then-on-demand" }
     set cmd [dict get $o command]
     set disk [dict get $o disk_gb]
     if {$disk ne "" && (![string is integer -strict $disk] || $disk < 8 || $disk > 2000)} { error "a bad disk size: $disk (8 to 2000 GB)" }
@@ -606,7 +663,7 @@ proc jcode::cloud::begin {id o} {
     set type [expr {[dict exists $o instance_type] && [dict get $o instance_type] ne "" ? [dict get $o instance_type] : [dict get $conf instance_type]}]
     foreach t $type { if {![regexp {^[a-z0-9]+\.[a-z0-9]+$} $t]} { error "a bad instance type \"$t\"" } }
     if {![llength $type]} { error "no instance type" }
-    Limits $type
+    Limits $type $market
     set tmp [file join [Tmp] job-[pid]-[incr ::jcode::cloud::seq]]
     file mkdir $tmp/src/lib
     set deadline [expr {[clock seconds] + $limit}]
@@ -628,7 +685,7 @@ proc jcode::cloud::begin {id o} {
             price [ztcl::json object {*}[concat {*}[lmap {k v} [expr {[dict exists $o price] ? [dict get $o price] : {}}] { list $k [jcode::u::jn $v] }]]] \
             cache [jcode::u::jl [lmap c [Caches $o] { jcode::u::jo name [jcode::u::js [dict get $c name]] dir [jcode::u::js [dict get $c dir]] }]] \
             save [jcode::u::jl [lmap c [Saves $o] { jcode::u::jo name [jcode::u::js [dict get $c name]] dir [jcode::u::js [dict get $c dir]] }]]] 0o600
-        try { set inst [Launch $type $deadline] } finally { set disk "" }
+        try { set inst [Launch $type $deadline] } finally { set disk ""; set market "" }
         set type [dict get $inst type]
         set p jobs/[dict get $inst prefix]/in
         set store [Store]
@@ -646,7 +703,7 @@ proc jcode::cloud::begin {id o} {
         file delete -force $tmp
     }
     dict create job [dict get $inst prefix] instance [dict get $inst id] instance_type $type \
-        launched [clock seconds] deadline $deadline base $base
+        market [expr {[dict exists $inst market] ? [dict get $inst market] : "spot"}] launched [clock seconds] deadline $deadline base $base
 }
 
 proc jcode::cloud::Control {stop interrupts} {
@@ -735,7 +792,7 @@ proc jcode::cloud::Mirror {id} {
                 append why ": [jcode::u::line [string range [jcode::u::slurp $log] end-400 end] 400]"
                 file delete $log
             }
-            jcode::agent::cloudEnd $id failed $why [Usd [dict get $m instance_type] [expr {[clock seconds] - [dict get $m launched]}]]
+            jcode::agent::cloudEnd $id failed $why [Usd [dict get $m instance_type] [expr {[clock seconds] - [dict get $m launched]}] [dict get $m market]]
             return 0
         }
     }
@@ -773,7 +830,7 @@ proc jcode::cloud::Finish {id} {
     }
     catch {terminate [dict get $m instance]}
     set secs [expr {[clock seconds] - [dict get $m launched]}]
-    jcode::agent::cloudEnd $id "" "$note; the instance ran [expr {($secs + 59) / 60}] min" [Usd [dict get $m instance_type] $secs]
+    jcode::agent::cloudEnd $id "" "$note; the instance ran [expr {($secs + 59) / 60}] min" [Usd [dict get $m instance_type] $secs [dict get $m market]]
 }
 
 # send: the daemon keeps the messages in inbox.jsonl of the agent folder

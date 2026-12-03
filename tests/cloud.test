@@ -38,7 +38,7 @@ test cloud-2 {run-instances: the profile of the role, the subnet and group, IMDS
         terminate t4g.micro Key=jcode,Value=1} { expr {[string first $w $args] >= 0} }] \
         [regexp {shutdown -h \+(9|10)\n} $ud] [string match "*sha256sum -c*" $ud] \
         [regexp -nocase {secret|session_token|AKIA|ASIA|aws_access} $ud] [string match {*get-caller-identity*} $ud]
-} -result {{id i-0abc prefix AROAX:i-0abc type t4g.micro} {1 1 1 1 1 1 1 1 1 1} 1 1 0 1}
+} -result {{id i-0abc prefix AROAX:i-0abc type t4g.micro market spot} {1 1 1 1 1 1 1 1 1 1} 1 1 0 1}
 
 set ::cst [tmpdir cstate]
 set ::cw [tmpdir cwork]
@@ -161,3 +161,11 @@ test cloud-9 {cloud run: one command with no model, its log, its exit code, its 
 
 catch {exec kill $::cpid}
 set jcode::cloud::conf ""
+
+test cloud-market {the vCPU of a type, and the markets of a job} -body {
+    set e [catch {jcode::cloud::begin x {dir . market cheap}} why]
+    dict set jcode::cloud::conf prices_on_demand c7a.8xlarge 1.642
+    dict set jcode::cloud::conf prices t4g.medium 0.014
+    list [lmap t {t4g.medium c7g.2xlarge c7a.8xlarge c7a.16xlarge} { jcode::cloud::Vcpu $t }] $e $why \
+        [jcode::cloud::Usd c7a.8xlarge 3600 on-demand] [jcode::cloud::Usd t4g.medium 3600 spot]
+} -result {{2 8 32 64} 1 {a bad market "cheap": use spot, on-demand, or spot-then-on-demand} 1.6420 0.0140}
