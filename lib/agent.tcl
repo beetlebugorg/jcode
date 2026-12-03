@@ -347,6 +347,7 @@ proc jcode::agent::restart {id start usd} {
         max_turns [dict get $A($id) max_turns] max_tokens [dict get $A($id) max_tokens] max_out [dict get $A($id) max_out] \
         idle_timeout [dict get $A($id) idle_timeout] exec_timeout [dict get $A($id) exec_timeout] \
         max_usd [dict get $A($id) max_usd] price [dict get $A($id) price] base [dict get $A($id) base] start $start \
+        instance_type [dict get $A($id) instance_type] \
         brief "[jcode::u::slurp [file join [Dir $id] brief.txt]]\n\nA Spot interruption stopped an earlier run of this task. Its work is the last commit (WIP) of the branch; the text of that commit has its state. Read `git show --stat HEAD` first, and go on from there."]
     dict incr A($id) restarts
     dict set A($id) rseq 0
