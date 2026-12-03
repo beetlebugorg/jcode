@@ -122,7 +122,7 @@ proc harness::tools::Do {root iso name in} {
             file mkdir $dir
             # mkdir can follow a link: check the path again.
             set p [harness::paths::resolve $root [Arg $in path]]
-            harness::u::spit $p [Arg $in content]
+            Keep $p { harness::u::spit $p [Arg $in content] }
             return [dict create ok 1 text "wrote [string length [Arg $in content]] characters to [Arg $in path]"]
         }
         edit_file {
@@ -136,7 +136,7 @@ proc harness::tools::Do {root iso name in} {
             if {$n != 1} { error "old occurs $n times; it must occur once" }
             set i [string first $old $text]
             set text [string replace $text $i [expr {$i + [string length $old] - 1}] [Arg $in new]]
-            harness::u::spit $p $text
+            Keep $p { harness::u::spit $p $text }
             return [dict create ok 1 text "edited [Arg $in path]"]
         }
         list_files {
@@ -173,6 +173,15 @@ proc harness::tools::Do {root iso name in} {
         }
         default { error "no tool \"$name\"" }
     }
+}
+
+# Runs SCRIPT, which writes the file P in place of the old one, and
+# gives the new file the permissions of the old one (such as the
+# execute bit).
+proc harness::tools::Keep {p script} {
+    set old [expr {[file isfile $p] ? [file attributes $p -permissions] : ""}]
+    uplevel 1 $script
+    if {$old ne ""} { file attributes $p -permissions $old }
 }
 
 proc harness::tools::Size {p} {

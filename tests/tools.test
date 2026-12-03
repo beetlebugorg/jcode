@@ -74,3 +74,13 @@ test tools-9 {read_file and edit_file refuse a file past the size cap, with no r
     set r
 } -result {{0 {error: the file is larger than 16777216 bytes: use run, or search}} {0 {error: the file is larger than 16777216 bytes: use run, or search}}}
 
+
+test tools-10 {write_file and edit_file keep the permissions of the file} -constraints linux -body {
+    harness::u::spit $::w/x.sh "echo a\n"
+    file attributes $::w/x.sh -permissions 00755
+    tool write_file {path x.sh content "echo b\n"}
+    set a [file attributes $::w/x.sh -permissions]
+    tool edit_file {path x.sh old b new c}
+    list $a [file attributes $::w/x.sh -permissions] [harness::u::slurp $::w/x.sh]
+} -result {00755 00755 {echo c
+}}
