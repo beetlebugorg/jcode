@@ -1,0 +1,34 @@
+# The docs site of roost, built by Flight Manual:
+#
+#   flight-manual build -strict _site
+format  1
+title   roost
+url     https://beetlebug.org/roost/
+description {roost runs coding agents in the background, in a sandbox, for a coordinator.}
+summary {roost is an agent harness in Tcl on ztcl. A daemon runs coding agents in the background, each in one work folder at an isolation level. A coordinator talks to them with a command line, a terminal client, a window client, or a web page with a passkey sign-in.}
+repo    https://github.com/beetlebugorg/roost
+assets  {docs/images images}
+pages {
+    group Start
+    docs/README.md                 ""    "roost"
+    docs/install.md
+    docs/how-it-works.md
+    group Guides
+    docs/guides/first-agent.md
+    docs/guides/several-agents.md
+    docs/guides/coordinator.md
+    docs/guides/passkey.md
+    docs/guides/cost.md
+    group Reference
+    docs/reference/commands.md
+    docs/reference/tools.md
+    docs/reference/states.md
+    docs/reference/isolation.md
+    docs/reference/configuration.md
+    docs/reference/state-folder.md
+    docs/reference/api.md
+    docs/reference/clients.md
+    docs/reference/errors.md
+    group Security
+    docs/security.md
+}

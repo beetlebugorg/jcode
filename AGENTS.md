@@ -4,7 +4,7 @@ roost is an agent harness in Tcl for ztcl. A daemon runs coding agents in the ba
 
 Read [WRITING.md](WRITING.md) before you write code comments, commits, or PRs. Read [PROCESS.md](PROCESS.md) for the work model. Read [docs/dev/design.md](docs/dev/design.md) before you change the daemon, the isolation, or the sign-in.
 
-Put plans, task lists, reviews, and results in `docs/dev/`. [docs/dev/faults.md](docs/dev/faults.md) lists the faults of live runs and their state.
+Put plans, task lists, reviews, and results in `docs/dev/`. The user pages are in `docs/`, and `site.fm` lists them. A command on a user page is one that ran, with its real output. [docs/dev/faults.md](docs/dev/faults.md) lists the faults of live runs and their state.
 
 ## Commands
 
@@ -16,6 +16,7 @@ Use ztcl 1.0.0-beta.7 or later. The tests need no network and no AWS account.
 | `tools/test.sh tests/agent.test` | Runs one test file. |
 | `node tests/browser.mjs CHROMIUM ZTCL` | Tests the web page in headless Chromium, with a virtual passkey. |
 | `bin/run serve` | Runs the daemon. |
+| `flight-manual build -strict _site` | Builds the docs site from `site.fm` and `docs/`. `.github/workflows/docs.yml` has the version of Flight Manual. |
 
 ## Rules
 
