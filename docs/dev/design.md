@@ -53,13 +53,15 @@ A restart marks each running agent `waiting`. The next `send` starts a new loop 
 Measured with ztcl 1.0.0-beta.7 (Debug, x86-64 Linux) and ztk 1.0.0-beta.8 on 2026-12-03.
 
 - A script has no environment (`env` is empty), and a program of `exec` gets only the variables of `--exec-env`. `bin/run` gives `HOME`, `PATH`, and the AWS variables.
-- ztcl has no HTTP package, no SQLite package in this build, and no HMAC or SHA-256 command for a script. The only SHA-256 is the field `script_sha256` of `ztcl::meter record -script TEXT`, over the UTF-8 of TEXT. `lib/sig.tcl` uses it for the client data and the RP id of WebAuthn.
+- ztcl 1.0.0-beta.7 has no HTTP client of its own, and no SQLite package in this build. The pull request beetlebugorg/ztcl#1327 (stacked on #1319) adds `ztcl::crypto hash` and `hmac`. With them, `lib/sigv4.tcl` signs the calls of Bedrock. Without them, `lib/sig.tcl` uses the field `script_sha256` of `ztcl::meter record`, and the `aws` program is the transport.
+- The name lookup of ztcl (`sys.resolve`) reads only literal addresses, `localhost`, and `/etc/hosts`. It sends no DNS query. `lib/sigv4.tcl` gets the address of Bedrock from `getent ahostsv4` and opens it with `-servername`. So the daemon runs with `--net any`: a rule for a host name does not match an address.
+- `ztcl::tls socket` gives a channel with no non-blocking mode. The wait for the first byte of a reply yields, and the read of the rest blocks the daemon.
 - `ztcl::meter verify` checks only a meter record. ztcl has no command that checks an Ed25519 or ECDSA signature of other bytes. Pull request beetlebugorg/ztcl#1319 (issue #1318) adds `ztcl::crypto verify`, `sign`, and `pubkey`. With a ztcl that has it, the sign-in works; with no such ztcl, each sign-in fails.
 - `file normalize` does not follow a symbolic link in the middle of a path. `lib/paths.tcl` walks each path itself.
 - A `catch` that spans a `yield` crashes the Debug runner (an assertion in `runCaughtBody`) when the coroutine resumes from the event loop. The code has no catch around a yield. The agent loop has no catch; `bgerror` ends an agent whose loop failed.
 - `expr rand()` has a fixed seed. Secrets come from `/dev/urandom`.
-- `thread::create -isolation process -files host -caps {exec channels file} -write [list DIR]` works on this host (Landlock, user namespaces, cgroup v2 with cpu, memory, pids). A write outside DIR fails with "Permission denied". A TCP connection fails with no `socket` capability. A DNS lookup over UDP works. A program that allocates 700 MB under `--thread-mem 268435456` ends with the code 137.
-- `/dev/kvm` exists, but the store of `ztcl::vm` has no image `ztcl-guest`. The level `vm` fails at `start` with the reason. It was not tested with a guest.
+- `thread::create -isolation process -files host -caps {exec channels file} -write [list DIR]` works on this host (Landlock, user namespaces, cgroup v2 with cpu, memory, pids). A write outside DIR fails with "Permission denied". A TCP connection fails with no `socket` capability, and UDP gets "Network is unreachable" (a new network namespace with only `lo`). A DNS lookup by a program still works: the `resolve` module of glibc asks systemd-resolved over its UNIX socket `/run/systemd/resolve/io.systemd.Resolve`, and a program of `exec` gets no seccomp filter and a Landlock domain that does not handle `LANDLOCK_ACCESS_FS_RESOLVE_UNIX` (ABI 9). The session bus `/run/user/UID/bus` is open in the same way. The fix is in ztcl: beetlebugorg/ztcl#1329 handles that right with no `socket`. A program that allocates 700 MB under `--thread-mem 268435456` ends with the code 137.
+- The level `vm` runs with the signed image `vm-image-v1` (x86-64, kernel 7.3.6, busybox). A call starts a guest in about 450 ms. The first share mounts only at `/mnt/share`: another folder gives "mount failed" (errno 2 or 16). The guest has busybox and no other program, so the shell gets a function for each applet. With no `-net`, DNS and TCP fail ("Network is unreachable"). A guest of `-memory 128` keeps a write of 300 MB to its `/tmp` under 128 MB. The root is read-only. The close of the channel of `exec -isolation vm` does not end the guest: `lib/isolate.tcl` makes the guest with `ztcl::vm create` and deletes it at the end of the call or at a stop.
 - ztcl has a TLS client and no TLS server, so the daemon serves HTTP on 127.0.0.1 only. A passkey needs a secure context: `http://localhost` is one, and another host needs HTTPS.
 
 ## Isolation
@@ -74,23 +76,52 @@ The RP id is `localhost` and the origin is `http://localhost:PORT`. The checks a
 
 ## Not done in version 0
 
-- The `vm` level was not run: no guest image is installed. The file tools of an agent at the level `vm` act on the host folder, with the path check, and not in the guest.
-- The `aws` program is the transport of Bedrock: no SigV4 in Tcl, as ztcl has no HMAC-SHA256 command. The model call has the full power of the user, as each `exec` has.
+- The file tools of an agent at the level `vm` act on the host folder, with the path check, and not in the guest.
+- The credentials come from `~/.aws/credentials` or from `aws configure export-credentials`. The `aws` program has the full power of the user, as each `exec` has.
 - The check of a path and the open of the file are two steps. A program of the agent can change a folder into a link between them.
 - No streaming of model output. The transcript gets each reply when it is complete.
 - No cap of the total spend of all agents, and no per-agent memory limit.
 - No TLS, so no access from another host.
-- The web page has no test in a browser. The routes have tests with signatures from `ztcl::crypto sign` and from openssl.
+- `tests/browser.mjs` tests the page in headless Chromium. It is not part of `tools/test.sh`: run `node tests/browser.mjs /usr/bin/chromium ZTCL`.
 - The TUI is a line interface. `ztcl::vt` keeps the state of a terminal and does not draw on the terminal of the user.
 - No `ztcl.project`: its `name` key would be a second place of the working name. The tests run through `tools/test.sh`.
 
 ## Decisions for the owner
 
-1. Merge ztcl#1319, or name another form of the signature command. The sign-in waits for it.
-2. Install the guest image of `ztcl::vm` (`ztcl::vm image fetch`) on this host, so the level `vm` can run and get tests.
-3. The default level is `process`. Keep it, or choose `none` for speed.
-4. Keep the `aws` program as the transport, or add HMAC-SHA256 to ztcl (`ztcl::hash hmac sha256`) for SigV4 in Tcl.
+1. Merge ztcl#1319 and #1327. The sign-in and SigV4 wait for them.
+2. Merge ztcl#1329, which closes the DNS path of `process`.
+3. A DNS client in `sys.resolve` of ztcl would remove `getent` and `--net any`.
+4. The default level is `process`. Keep it, or choose `none` for speed.
 5. A name for the project.
+
+## Threat model of the web port
+
+The daemon listens on 127.0.0.1 only. The checks are in `lib/daemon.tcl` and `lib/web.tcl`. `tests/browser.mjs` and `tests/web.test` test them.
+
+A page of another origin, in the browser of the owner:
+
+- It can send a request, but it cannot read the reply: the daemon sends no CORS header.
+- A POST with a cookie needs the header `X-CSRF` with the token of the session. A page of another origin cannot set it with no CORS preflight, and the reply to the preflight allows nothing. The cookie is `SameSite=Strict` too, and each POST of a session must have the `Origin` of the daemon.
+- DNS rebinding: a request with a `Host` other than `localhost:PORT` or `127.0.0.1:PORT` gets 421.
+- A frame of the page: `frame-ancestors 'none'` refuses it.
+- The sign-in: the client data must have the origin `http://localhost:PORT` and the challenge of the session. A challenge is good for one use.
+
+A local process of another user:
+
+- It can connect to the port. It cannot read the token: the state folder is 0700 and the files are 0600.
+- With no token, no cookie, and no passkey, each route of the API gives 401. The first registration needs the one-time code of the terminal, with 5 tries.
+- It can see the traffic on the loopback only with root. The connection has no TLS.
+
+A process of the same user is out of scope: it can read the token and the state folder.
+
+The output of an agent in the page:
+
+- The page puts each text of the API into the DOM with `textContent` or `value`, and never with `innerHTML`. `tests/browser.mjs` sends agent text with `<script>` and an `onerror` attribute, and checks that no element is made and no script runs.
+- The CSP is `default-src 'none'; script-src 'self'`, with no inline script, so an injected element could still run no script.
+- The page shows no link and no image of an agent, so agent text cannot make the browser fetch a URL.
+- The CLI and the TUI change each control character of agent text to a space, so agent text cannot send escape sequences to a terminal.
+
+What the model found: no gap in the page. Two gaps of the host: the DNS path of `process` (above) and the use of `--net any` for SigV4.
 
 ## Planned: remote hosts
 

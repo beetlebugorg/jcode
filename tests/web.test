@@ -98,3 +98,10 @@ test web-6 {a replay of the same sign-in is refused} -constraints crypto -body {
 } -result {{"error":"no challenge: begin again"}}
 
 catch {exec kill $::wpid}
+
+test web-esc {agent text stays text: the page uses no HTML sink, and the CLI drops control characters} -body {
+    set js [harness::u::slurp [file join $::srcRoot web app.js]]
+    set t "<script>x</script><img src=x onerror=y>\x1b\[2J\x07"
+    list [regexp {innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(} $js] \
+        [harness::cli::Entry [dict create n 1 kind agent text $t] 0]
+} -result {0 {1 agent: <script>x</script><img src=x onerror=y> [2J }}

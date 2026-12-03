@@ -34,7 +34,7 @@ The states of an agent: `running`, `waiting` (it ended its turn, it asks a quest
 
 ## Models
 
-A model id goes to AWS Bedrock through the Converse API. This version uses the `aws` program as the transport, with the login of the user. `config.json` in the state folder can set `region` (default `us-east-1`). `fake:PATH` is the fake provider of the tests: PATH is a JSON array of replies.
+A model id goes to AWS Bedrock through the Converse API. With `ztcl::crypto hmac` and `ztcl::tls`, the daemon signs the HTTPS call with SigV4 in Tcl. Without them, the `aws` program is the transport. The credentials come from `~/.aws/credentials` or `aws configure export-credentials`. `config.json` in the state folder can set `region` (default `us-east-1`). `fake:PATH` is the fake provider of the tests: PATH is a JSON array of replies.
 
 ## The tools of an agent
 
