@@ -6,6 +6,7 @@
 
 set ::have(process) [expr {[harness::isolate::check process] eq ""}]
 set ::have(noVm) [expr {[harness::isolate::check vm] ne ""}]
+set ::have(vm) [expr {!$::have(noVm)}]
 
 proc runIn {h cmd} {
     set ::isoDone ""
@@ -60,6 +61,53 @@ test isolate-5 {process: an allow list still holds in the sandbox} -constraints 
 test isolate-6 {vm: with no guest image the open fails with the reason, and names no weaker level} -constraints noVm -body {
     list [catch {harness::isolate::open vm $wroot 0 all} e] [regexp {image|capability|ztcl::vm} $e]
 } -result {1 1}
+
+proc kvmGuests {} {
+    set n 0
+    foreach f [glob -nocomplain /proc/[pid]/fd/*] {
+        if {![catch {file readlink $f} t] && [string match *kvm-vm* $t]} { incr n }
+    }
+    return $n
+}
+
+test isolate-8 {vm: the work folder is shared, the root is read-only, and no host folder is there} -constraints vm -body {
+    set h [harness::isolate::open vm $wroot 0 all]
+    list [runIn $h "echo vm > v.txt; cat v.txt"] [harness::u::slurp $w/v.txt] [lindex [runIn $h "echo x > /etc/x"] 0] \
+        [lindex [runIn $h "ls [list $out]"] 0]
+} -result {{0 vm} {vm
+} 1 1}
+
+test isolate-9 {vm: with the network off, DNS and TCP fail} -constraints vm -body {
+    set h [harness::isolate::open vm $wroot 0 all]
+    runIn $h {nslookup example.com >/dev/null 2>&1; echo dns=$?; wget -T 3 -q -O- http://1.1.1.1 >/dev/null 2>&1; echo tcp=$?}
+} -result {0 {dns=1
+tcp=1}}
+
+test isolate-10 {vm: the memory of the guest holds a large write to its RAM} -constraints vm -body {
+    set old $harness::isolate::vmMemory
+    set harness::isolate::vmMemory 128
+    set h [harness::isolate::open vm $wroot 0 all]
+    set r [runIn $h {dd if=/dev/zero of=/tmp/big bs=1M count=300 2>/dev/null; du -m /tmp/big | cut -f1}]
+    set harness::isolate::vmMemory $old
+    expr {[lindex $r 1] < 128}
+} -result 1
+
+test isolate-11 {vm: a stop ends the guest} -constraints vm -body {
+    set h [harness::isolate::open vm $wroot 0 all]
+    set ::isoDone ""
+    coroutine isoco2 apply {{h} { set ::isoDone [harness::isolate::run $h {sleep 30}] }} $h
+    waitFor {expr {[kvmGuests] > 0}} 10000
+    set before [kvmGuests]
+    harness::isolate::kill ::isoco2
+    rename isoco2 {}
+    waitFor {expr {[kvmGuests] == 0}} 10000
+    list [expr {$before > 0}] [kvmGuests]
+} -result {1 0}
+
+test isolate-12 {vm: the allow list holds in the guest} -constraints vm -body {
+    set h [harness::isolate::open vm $wroot 0 {ls echo}]
+    list [runIn $h "echo a; rm -rf ."] [runIn $h "cat v.txt"]
+} -result {{0 {a; rm -rf .}} {126 {error: the run tool of this agent allows only: ls echo}}}
 
 test isolate-7 {an unknown level is refused} -body {
     harness::isolate::check cloud

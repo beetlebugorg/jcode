@@ -4,7 +4,7 @@
 # tools/test.sh: it makes two or three model calls of at most 300
 # output tokens each, with the credentials that the `aws` program finds.
 
-test live-1 {a Bedrock agent reads a file with a tool and gives its word} -constraints live -body {
+test live-1 {a Bedrock agent (transport: the variable transport) reads a file with a tool and gives its word} -constraints live -body {
     set st [tmpdir lstate]
     set w [tmpdir lwork]
     harness::u::spit $w/a.txt "heliotrope\n"

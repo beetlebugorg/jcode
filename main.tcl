@@ -5,7 +5,7 @@
 # each other command is one call of the API of the daemon.
 
 set here [file dirname [file normalize [info script]]]
-foreach f {name util paths isolate tools provider agent http daemon cbor sig webauthn web cli tui} {
+foreach f {name util paths isolate tools sigv4 provider agent http daemon cbor sig webauthn web cli tui} {
     source [file join $here lib $f.tcl]
 }
 
@@ -19,6 +19,7 @@ set home ""
 if {[lindex $argv 0] eq "--home"} {
     set home [lindex $argv 1]
     set argv [lrange $argv 2 end]
+    set harness::provider::home $home
 }
 if {[llength $argv] == 0 || [lindex $argv 0] in {help -h --help}} {
     puts [harness::cli::usage]

@@ -15,14 +15,16 @@
 # MODEL picks the provider:
 #   fake:PATH   The fake provider for tests. PATH is a JSON array of
 #               steps. Step N is the reply to model call N.
-#   anything    A model id of AWS Bedrock. This version uses the `aws`
-#               program as the transport: ztcl has no HMAC-SHA256 command
-#               for a SigV4 signature in a script. The `aws` program reads
-#               the credentials of the user in its own standard way, and
-#               this code never sees them.
+#   anything    A model id of AWS Bedrock. With `ztcl::crypto hmac` and
+#               `ztcl::tls`, the call is HTTPS, signed with SigV4 in Tcl
+#               (sigv4.tcl). Without them, the `aws` program is the
+#               transport. The variable `transport` holds the choice.
 
 namespace eval harness::provider {
     variable region us-east-1
+    variable transport [expr {$::harness::sigv4::ok ? "sigv4" : "aws"}]
+    # The home folder, for the credentials file of AWS.
+    variable home ""
 }
 
 # No catch may span a yield, so each step before and after the wait has
@@ -56,6 +58,21 @@ proc harness::provider::Parts {msgTree} {
 
 proc harness::provider::Bedrock {model req} {
     variable region
+    variable transport
+    variable home
+    if {$transport eq "sigv4"} {
+        if {[catch {
+            set u harness::u
+            set json [${u}::jo \
+                messages "\[[join [dict get $req messages] ,]\]" \
+                system [${u}::ja [${u}::jo text [${u}::js [dict get $req system]]]] \
+                toolConfig [dict get $req tools] \
+                inferenceConfig [${u}::jo maxTokens [${u}::jn [dict get $req maxTokens]]]]
+        } e]} { return [Fail "the request: $e"] }
+        set r [harness::sigv4::converse $home $region $model $json]
+        if {![dict get $r ok]} { return [Fail [dict get $r error]] }
+        return [Reply [dict get $r body]]
+    }
     set dir [dict get $req dir]
     if {[catch {
         set messages "\[[join [dict get $req messages] ,]\]"
@@ -74,6 +91,11 @@ proc harness::provider::Bedrock {model req} {
     if {[dict get $r code] != 0 || ![ztcl::json valid $out]} {
         return [dict create ok 0 error "the aws program failed (exit [dict get $r code]): [harness::u::line $out 400]"]
     }
+    Reply $out
+}
+
+# The dict of a Converse reply (JSON text).
+proc harness::provider::Reply {out} {
     if {[catch {
         set tree [ztcl::json parse -typed $out]
         set msg [harness::u::tget $tree output message]

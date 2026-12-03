@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# The tests of SigV4 with the published test vectors of AWS: the
+# get-vanilla, post-vanilla, and get-vanilla-query-order-key-case cases
+# of the SigV4 test suite, and the IAM ListUsers example of the AWS
+# documentation (the signing key and the signature). They run offline.
+
+set ::have(sigv4) $harness::sigv4::ok
+set v4creds {id AKIDEXAMPLE secret wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY}
+
+test sigv4-1 {get-vanilla} -constraints sigv4 -body {
+    set s [harness::sigv4::sign GET example.amazonaws.com / {} {} "" us-east-1 service $v4creds 20150830T123600Z]
+    list [dict get $s sig] [dict get $s headers Authorization]
+} -result {5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31 {AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31}}
+
+test sigv4-2 {post-vanilla} -constraints sigv4 -body {
+    dict get [harness::sigv4::sign POST example.amazonaws.com / {} {} "" us-east-1 service $v4creds 20150830T123600Z] sig
+} -result 5da7c1a2acd57cee7505fc6676e4e544621c30862966e37dddb68e92efbe5d6b
+
+test sigv4-3 {get-vanilla-query-order-key-case: the query is sorted} -constraints sigv4 -body {
+    dict get [harness::sigv4::sign GET example.amazonaws.com / {{Param2 value2} {Param1 value1}} {} "" us-east-1 service $v4creds 20150830T123600Z] sig
+} -result b97d918cfa904a5beff61c982a1b6f458b799221646efd99d3219ec94cdf2500
+
+test sigv4-4 {the IAM example: the signing key and the signature} -constraints sigv4 -body {
+    set s [harness::sigv4::sign GET iam.amazonaws.com / {{Action ListUsers} {Version 2010-05-08}} \
+        {Content-Type {application/x-www-form-urlencoded; charset=utf-8}} "" us-east-1 iam $v4creds 20150830T123600Z]
+    list [binary encode hex [harness::sigv4::Key [dict get $v4creds secret] 20150830 us-east-1 iam]] [dict get $s sig]
+} -result {c4afb1cc5771d871763a393e44b703571b55cc28424d1a5e86da6ed3c154a4b9 5d672d79c15b13162d9279b0855cfba6789a8edb4c82c400e06b5924a6f2b5d7}
+
+test sigv4-5 {a session token is a signed header; the path is encoded twice} -constraints sigv4 -body {
+    set s [harness::sigv4::sign POST h.example /model/a%3Ab/converse {} {} "" us-east-1 bedrock [dict merge $v4creds {token T}] 20150830T123600Z]
+    list [lindex [split [dict get $s creq] \n] 1] [string match {*SignedHeaders=host;x-amz-date;x-amz-security-token,*} [dict get $s headers Authorization]] [dict get $s headers X-Amz-Security-Token]
+} -result {/model/a%253Ab/converse 1 T}
+
+test sigv4-6 {the default keys of a credentials file} -body {
+    set d [tmpdir sigv4]
+    harness::u::spit $d/c "\[other\]\naws_access_key_id = X\n\[default\]\naws_access_key_id = AK\naws_secret_access_key = SK\n" 0o600
+    list [harness::sigv4::FileCreds $d/c] [harness::sigv4::FileCreds $d/none]
+} -result {{id AK secret SK expires 0} {}}
+
+test sigv4-7 {a chunked body} -body {
+    harness::sigv4::Unchunk "4\r\nabcd\r\n3;x=1\r\nefg\r\n0\r\n\r\n"
+} -result abcdefg
+
+test sigv4-8 {the transport is sigv4 with the commands, else aws} -body {
+    expr {$harness::provider::transport eq ($harness::sigv4::ok ? "sigv4" : "aws")}
+} -result 1

@@ -46,6 +46,13 @@ writeFileSync(join(work, "f.json"), JSON.stringify([
   { text: "noted" },
 ]));
 writeFileSync(join(work, "brief.txt"), "go");
+let browser = null;
+const waiting = new Map();
+const watchdog = setTimeout(() => {
+  console.log("FAIL the run: no end after 90 s");
+  try { browser?.kill(); daemon.kill(); } catch {}
+  process.exit(1);
+}, 90000);
 const daemon = spawn(ztcl, ["--allow", "file,channels,exec,socket,clock,event,thread,meter", "--exec-env", "PATH=/usr/bin:/bin",
   "--tclsh", join(root, "main.tcl"), "serve", "--state", state, "--port", "0"], { stdio: ["ignore", "pipe", "inherit"] });
 let out = "";
@@ -55,7 +62,6 @@ const port = Number(/localhost:(\d+)/.exec(out)[1]);
 const code = /code for the first passkey: (\S+)/.exec(out)[1];
 const origin = `http://localhost:${port}`;
 const token = readFileSync(join(state, "token"), "utf8").trim();
-console.log("daemon on", port);
 
 function request(method, path, headers = {}, body = "") {
   return new Promise((ok, bad) => {
@@ -70,9 +76,7 @@ function request(method, path, headers = {}, body = "") {
 }
 const api = (method, path, body = "") => request(method, path, { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body);
 await api("POST", "/api/agents", JSON.stringify({ dir: work, model: `fake:${join(work, "f.json")}`, brief: "go", level: "none" }));
-console.log("start", (await api("GET", "/api/agents")).body.slice(0, 80));
 await api("GET", "/api/agents/a1/wait?timeout=20");
-console.log("agent waits");
 
 // Another origin: a page on 127.0.0.1 of another port that posts to the API.
 const evil = http.createServer((req, res) => {
@@ -86,17 +90,22 @@ await new Promise((r) => evil.on("listening", r));
 const evilUrl = `http://127.0.0.1:${evil.address().port}/`;
 
 // The browser.
-const browser = spawn(chromium, ["--headless=new", "--remote-debugging-pipe", `--user-data-dir=${join(tmp, "profile")}`,
-  "--no-first-run", "--no-default-browser-check", "--disable-gpu", "about:blank"], { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
+browser = spawn(chromium, ["--headless=new", "--remote-debugging-pipe", `--user-data-dir=${join(tmp, "profile")}`,
+  "--no-first-run", "--no-default-browser-check", "--disable-gpu", "about:blank"], {
+  // Chromium puts a socket in TMPDIR, and a long path is refused.
+  env: { ...process.env, TMPDIR: "/tmp" },
+  stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
 let chromeErr = "";
 browser.stderr.on("data", (d) => (chromeErr += d));
-browser.on("exit", (c, sig) => console.log("chromium exit", c, sig));
+browser.on("exit", (c, sig) => {
+  for (const { bad } of waiting.values()) bad(new Error(`chromium ended (${c ?? sig}): ${chromeErr.slice(-800)}`));
+  waiting.clear();
+});
 browser.stdio[3].on("error", (e) => console.log("pipe 3:", e.message));
 browser.stdio[4].on("error", (e) => console.log("pipe 4:", e.message));
 const toChrome = browser.stdio[3];
 const fromChrome = browser.stdio[4];
 let seq = 0;
-const waiting = new Map();
 const events = [];
 let buf = Buffer.alloc(0);
 fromChrome.on("data", (d) => {
@@ -215,5 +224,6 @@ try {
   await sleep(300);
   rmSync(tmp, { recursive: true, force: true });
 }
+clearTimeout(watchdog);
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

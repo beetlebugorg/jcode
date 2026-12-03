@@ -14,7 +14,11 @@
 #            each program of the command to it.
 #   vm       The run tool runs in a new guest of `ztcl::vm` for each
 #            call (`exec -isolation vm`), with the work folder shared in
-#            at /work. The guest has a network only with the switch.
+#            at /mnt/share, the memory of `vmMemory` MB, and a network
+#            only with the switch. The guest has the busybox of the image
+#            and no other program; the shell gets a function for each
+#            applet. A stop deletes the guest. The process ids of `pid` of
+#            its channel are ids of the guest, so no kill goes to them.
 #
 # `check` tells if the host can give a level. `open` makes the handle of
 # an agent, and `start` fails when the level is absent: no code falls
@@ -26,6 +30,9 @@ namespace eval harness::isolate {
     variable outMax 60000
     variable seq 0
     variable vmImage ztcl-guest
+    variable vmMemory 512
+    # A function for each applet of busybox, so a command can say `ls`.
+    variable vmPre {for a in $(/bin/busybox --list | /bin/busybox grep '^[a-z][a-z0-9_]*$'); do eval "$a() { /bin/busybox $a \"\$@\"; }"; done; }
 }
 
 # The reason that LEVEL is absent on this host, or "" when it is there.
@@ -77,16 +84,23 @@ proc harness::isolate::close {h} {
 # allowed words, the command is words with no shell syntax, and its first
 # word must be in the list.
 proc harness::isolate::argv {h command dir} {
+    variable vmPre
     set mode [dict get $h mode]
+    set sh /bin/sh
+    set pre ""
+    if {[dict get $h level] eq "vm"} {
+        set sh /bin/busybox
+        set pre $vmPre
+    }
     if {$mode eq "all"} {
-        return [list /bin/sh -c {cd -- "$1" && eval "$2"} sh $dir $command]
+        return [list {*}[expr {$sh eq "/bin/sh" ? "/bin/sh" : "/bin/busybox sh"}] -c "$pre cd -- \"\$1\" && eval \"\$2\"" sh $dir $command]
     }
     set words [regexp -all -inline {\S+} $command]
     if {[llength $words] == 0} { error "an empty command" }
     if {[lindex $words 0] ni $mode} {
         error "the run tool of this agent allows only: [join $mode { }]"
     }
-    list /bin/sh -c {cd -- "$1" && shift && exec "$@"} sh $dir {*}$words
+    list {*}[expr {$sh eq "/bin/sh" ? "/bin/sh" : "/bin/busybox sh"}] -c "$pre cd -- \"\$1\" && shift && \"\$@\"" sh $dir {*}$words
 }
 
 # Runs COMMAND. Must run in a coroutine; it yields until the end. It
@@ -95,7 +109,7 @@ proc harness::isolate::argv {h command dir} {
 proc harness::isolate::run {h command} {
     variable outMax
     set level [dict get $h level]
-    set dir [expr {$level eq "vm" ? "/work" : [dict get $h dir]}]
+    set dir [expr {$level eq "vm" ? "/mnt/share" : [dict get $h dir]}]
     if {[catch {argv $h $command $dir} cmd]} {
         return [dict create code 126 output "error: $cmd"]
     }
@@ -107,9 +121,22 @@ proc harness::isolate::run {h command} {
             set r [Thread [dict get $h thread] $cmd]
         }
         vm {
-            set opts [list -isolation vm -share [list [dict get $h dir] /work rw]]
+            variable vmMemory
+            # The agent of the guest mounts the first share at /mnt/share;
+            # another folder of the guest gives EBUSY in ztcl 1.0.0-beta.7.
+            variable vmImage
+            # One guest for each call, made here so that a stop can
+            # delete it: the close of the channel does not end it.
+            set opts [list -image $vmImage -memory $vmMemory -share [list [dict get $h dir] /mnt/share rw]]
             if {[dict get $h net]} { lappend opts -net nat }
-            set r [Pipe [list {*}$opts {*}$cmd < /dev/null 2>@1]]
+            if {[catch {
+                set vm [ztcl::vm create {*}$opts]
+                ztcl::vm start $vm
+            } e]} {
+                return [dict create code 127 output "error: the guest did not start: $e"]
+            }
+            set r [Pipe [list -vm $vm {*}$cmd < /dev/null 2>@1] vm $vm]
+            catch {ztcl::vm delete $vm}
         }
     }
     set out [dict get $r output]
@@ -122,14 +149,14 @@ proc harness::isolate::run {h command} {
 
 # Runs a pipeline of the host (or of a guest, with -isolation vm) with
 # the output on a channel, and yields until its end.
-proc harness::isolate::Pipe {cmd} {
+proc harness::isolate::Pipe {cmd {kind host} {extra ""}} {
     if {[catch {::open |$cmd r} ch]} {
         return [dict create code 127 output "error: $ch"]
     }
     fconfigure $ch -blocking 0 -translation binary
     fileevent $ch readable [list [info coroutine]]
     set out ""
-    harness::isolate::Running $ch
+    harness::isolate::Running [list $kind $ch $extra]
     while 1 {
         yield
         append out [read $ch]
@@ -165,7 +192,7 @@ proc harness::isolate::Thread {t cmd} {
     if {[catch {thread::send -async $t $script $var} e]} {
         return [dict create code 127 output "error: $e"]
     }
-    harness::isolate::Running $t
+    harness::isolate::Running [list thread $t]
     yield
     harness::isolate::Running ""
     set r [set $var]
@@ -184,9 +211,14 @@ proc harness::isolate::Running {what} {
 proc harness::isolate::kill {co} {
     variable busy
     if {![info exists busy($co)] || $busy($co) eq ""} return
-    set w $busy($co)
-    if {[string match file* $w] || [string match sock* $w]} {
-        foreach p [pid $w] { catch {exec kill -9 $p} }
+    lassign $busy($co) kind w extra
+    switch $kind {
+        host { foreach p [pid $w] { catch {exec kill -9 $p} } }
+        sock { catch {::close $w} }
+        vm {
+            catch {ztcl::vm delete $extra}
+            catch {fconfigure $w -blocking 0; ::close $w}
+        }
     }
     unset busy($co)
 }
