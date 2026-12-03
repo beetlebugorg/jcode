@@ -77,6 +77,12 @@ proc jcode::u::spit {path text {mode 0o644}} {
     file rename -force $tmp $path
 }
 
+# Sets the permission bits of PATH on Unix. Windows has no such bits:
+# the ACL of the profile folder keeps the files of the user.
+proc jcode::u::private {path mode} {
+    if {$::tcl_platform(platform) eq "unix"} { file attributes $path -permissions $mode }
+}
+
 proc jcode::u::spitBytes {path bytes {mode 0o600}} {
     set f [open $path wb $mode]
     try { puts -nonewline $f $bytes } finally { close $f }

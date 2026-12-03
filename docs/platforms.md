@@ -1,22 +1,31 @@
 # Platforms
 
-This page has the state of each part of jcode on each platform. "Tested" means that a test of this repository runs there in CI or on a machine of the project. jcode uses only ztcl and ztk, so a part works where ztcl gives what it needs.
+jcode is a program in Tcl on ztcl, and its window client is a script of ztk. A part of jcode works on a platform when ztcl or ztk gives what the part needs there. This page gives the state of each part on each platform, and the reason when a part is absent.
 
-| Part | Linux x86_64 | Linux arm64 | macOS | Windows |
-|---|---|---|---|---|
-| The daemon, the command line, the API | Tested | Not tested | Tested in CI (the offline tests) | Not tested |
-| The web page and the passkey sign-in | Tested (Chromium) | Not tested | Not tested | Not tested |
-| The terminal client | Tested | Not tested | Tested in CI | Not tested |
-| The window client (ztk) | Tested (headless) | Not tested | Not tested | Not tested |
-| Level `none` | Tested | Not tested | Tested in CI | Not tested |
-| Level `process` | Tested: Landlock, namespaces, cgroup v2 | Not tested | Absent: ztcl has no isolated thread there | Absent: ztcl has no isolated thread there |
-| Level `vm` | Tested: KVM | Not tested | Not tested | Absent |
-| Model calls: SigV4 in Tcl | Tested (needs `ztcl::crypto`, `ztcl::tls`, and `getent`) | Not tested | Absent: no `getent`; the `aws` program is the transport | Absent |
-| Model calls: the `aws` program | Tested | Not tested | Not tested | Not tested |
+"Tested" means that the full tests ran on a machine of the project. "CI" means that the offline tests run on that platform on each push. "Expected" means that ztcl gives what the part needs, but no test of jcode runs it there yet.
 
-## Linux-only parts of the code
+| Part | Linux x86_64 | Linux arm64 | macOS arm64 | macOS x86_64 | Windows x64 | Windows arm64 |
+|---|---|---|---|---|---|---|
+| The daemon, the command line, the API | Tested, CI | CI | CI | CI | CI | Absent (1) |
+| The web page and the passkey sign-in | Tested | Expected | Expected | Expected | Expected | Absent (1) |
+| The terminal client | Tested, CI | CI | CI | CI | CI | Absent (1) |
+| The window client (ztk) | Tested | Expected | Expected | Expected | Expected | Absent (1) |
+| Level `none` | Tested, CI | CI | CI | CI | CI, with Git for Windows (2) | Absent (1) |
+| Level `process` | Tested, CI | Expected | Expected (3) | Expected (3) | Absent (4) | Absent (1) |
+| Level `vm` | Tested (KVM) | Absent (5) | Expected (6) | Expected (6) | Expected (6) | Absent (1) |
+| A stop of the whole process tree | Tested | Expected | Partial (7) | Partial (7) | Expected (8) | Absent (1) |
+| Model calls: SigV4 in Tcl | Tested | Expected | Absent (9) | Absent (9) | Absent (9) | Absent (1) |
+| Model calls: the `aws` program | Tested | Expected | Expected | Expected | Expected | Absent (1) |
+| A release file of `ztcl build` | Yes | Yes | Yes | Yes | Yes | Absent (1) |
 
-- A stop kills the process group of a command. The group comes from `setsid` and the files of `/proc`. With no `setsid`, a stop kills only the processes of the pipeline.
-- SigV4 in Tcl looks up the address of Bedrock with `getent`.
-- The level `process` is the process thread of ztcl: Landlock, namespaces, and cgroup v2 of Linux.
-- The level `vm` needs KVM, or the Hypervisor framework of macOS where ztcl has it.
+1. ztcl has no release for Windows on arm64, and its `exec` does not exist there.
+2. The `run` tool needs a POSIX shell. On Windows, jcode uses `sh.exe` of Git for Windows (`C:\Program Files\Git\bin`). With no such shell, the `run` tool gives an error with the reason.
+3. ztcl runs a `process` thread in the sandbox of macOS (`sandbox_init`), and `-write` limits the writes of its programs. The sandbox allows the Mach services, so a program can start another program outside the sandbox with `launchctl` or `open`. Use the level `vm` when this matters.
+4. On Windows, ztcl has no `-write` for a `process` thread yet, so jcode cannot limit the writes of a command to the work folder. jcode refuses the level and gives the reason.
+5. The KVM monitor of ztcl is for x86_64 only.
+6. ztcl uses Virtualization.framework on macOS and the Windows Hypervisor Platform on Windows. The guest image `ztcl-guest` must exist for the architecture of the host.
+7. With no `setsid` and no `/proc`, a stop ends the processes of the pipeline, and a child that a command started in the background can stay.
+8. jcode runs `taskkill /F /T`, which ends the tree of child processes.
+9. SigV4 in Tcl gets the address of Bedrock from `getent` of Linux. On another platform, jcode uses the `aws` program.
+
+The program of `ztcl build` runs only the level `none` on each platform: ztcl 1.0.0-beta.8 gives a built program no runner for isolated threads and no store of guest images. Use the launcher `bin/jcode` with the ztcl runner for the levels `process` and `vm` ([Install](install.md#build-jcode)).

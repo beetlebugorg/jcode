@@ -1,5 +1,6 @@
 # The checks of each push and each pull request: the tests with the fake
-# provider on Linux and macOS, with the released ztcl 1.0.0-beta.8: `ztcl build`, `ztcl test`, the
+# provider on Linux, macOS, and Windows (x86_64 and arm64; Windows on
+# x86_64 only, as ztcl has no release for arm64 Windows), with the released ztcl 1.0.0-beta.8: `ztcl build`, `ztcl test`, the
 # tests with capabilities, and the examples of the command reference.
 # The tests use no network, no AWS account, and no secret.
 name: CI
@@ -24,8 +25,17 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-linux-musl
+          - os: ubuntu-24.04-arm
+            target: aarch64-linux-musl
           - os: macos-latest
             target: aarch64-macos
+          - os: macos-13
+            target: x86_64-macos
+          - os: windows-latest
+            target: x86_64-windows
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Install ztcl
@@ -33,11 +43,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           name="ztcl-${ZTCL_VERSION}-${{ matrix.target }}"
-          gh release download "v${ZTCL_VERSION}" -R beetlebugorg/ztcl -p "$name.tar.gz" -p SHA256SUMS -D "$RUNNER_TEMP"
+          case "${{ matrix.target }}" in *windows) ext=zip exe=.exe ;; *) ext=tar.gz exe= ;; esac
+          gh release download "v${ZTCL_VERSION}" -R beetlebugorg/ztcl -p "$name.$ext" -p SHA256SUMS -D "$RUNNER_TEMP"
           cd "$RUNNER_TEMP"
-          grep " $name.tar.gz\$" SHA256SUMS | shasum -a 256 -c -
-          tar xzf "$name.tar.gz"
-          echo "ZTCL=$RUNNER_TEMP/$name/ztcl" >> "$GITHUB_ENV"
+          grep " $name.$ext\$" SHA256SUMS | shasum -a 256 -c -
+          if [ "$ext" = zip ]; then unzip -q "$name.$ext"; else tar xzf "$name.$ext"; fi
+          echo "ZTCL=$RUNNER_TEMP/$name/ztcl$exe" >> "$GITHUB_ENV"
       - name: Build
         run: |
           "$ZTCL" --version
@@ -45,6 +56,8 @@ jobs:
       - name: Tests
         run: TMPDIR="$RUNNER_TEMP" tools/test.sh
       - name: Examples of the docs
+        # The examples need /bin/sh and git of a Unix host.
+        if: runner.os != 'Windows'
         run: |
           mkdir -p "$RUNNER_TEMP/doc"
           "$ZTCL" --allow file,channels,exec,clock,event --tclsh tools/doc-examples.tcl build/jcode "$RUNNER_TEMP/doc" docs/reference/commands/*.md

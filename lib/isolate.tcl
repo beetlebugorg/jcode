@@ -37,6 +37,13 @@ namespace eval jcode::isolate {
     # a kill reaches its children. macOS has none: a kill there reaches
     # only the processes of the pipeline.
     variable setsid [expr {[file executable /usr/bin/setsid] ? "/usr/bin/setsid" : ""}]
+    # The shell of a command on the host: /bin/sh, or on Windows the sh of
+    # Git for Windows. With no shell, the run tool of the levels none and
+    # process gives an error with the reason.
+    variable sh ""
+    foreach p {/bin/sh {C:/Program Files/Git/bin/sh.exe} {C:/Program Files/Git/usr/bin/sh.exe}} {
+        if {$sh eq "" && [file executable $p]} { set sh $p }
+    }
     # The setup of a guest: /bin as a tmpfs with busybox and its applets.
     # The shell of the command is root in the guest.
     variable vmPre {{ B=/bin/busybox; $B mkdir -p /tmp/.bb && $B cp $B /tmp/.bb/busybox && $B mount -t tmpfs bin /bin && /tmp/.bb/busybox cp /tmp/.bb/busybox /bin/busybox && /bin/busybox --install -s /bin && /bin/busybox rm -rf /tmp/.bb; } || { echo "the setup of the guest failed"; exit 125; }; unset B;}
@@ -136,25 +143,24 @@ proc jcode::isolate::close {h} {
 proc jcode::isolate::argv {h command dir {marker sh}} {
     variable vmPre
     set mode [dict get $h mode]
-    set sh /bin/sh
+    set guest [expr {[dict get $h level] eq "vm"}]
+    set host $::jcode::isolate::sh
+    if {!$guest && $host eq ""} { error "this host has no shell: install Git for Windows, which has sh" }
     set pre ""
-    if {[dict get $h level] eq "vm"} {
-        set sh /bin/busybox
-        set pre $vmPre
-    }
+    if {$guest} { set pre $vmPre }
     # On the host, each command is the leader of its own process group
     # (setsid), with a marker as $0, so that a stop or a timeout can find
     # it in /proc and kill the whole group. The variables of `env` go
-    # first.
+    # first, as exports of the shell, so that no env program is needed.
     set lead {}
-    if {$sh eq "/bin/sh"} {
+    if {!$guest} {
         variable setsid
         set lead [expr {$setsid eq "" ? {} : [list $setsid -w]}]
-        if {[dict size [dict get $h env]] > 0} {
-            lappend lead /usr/bin/env
-            dict for {k v} [dict get $h env] { lappend lead $k=$v }
+        lappend lead $host
+        dict for {k v} [dict get $h env] {
+            if {![regexp {^[A-Za-z_][A-Za-z0-9_]*$} $k]} { error "a bad variable name: $k" }
+            append pre "export $k='[string map [list ' {'\''}] $v]'; "
         }
-        lappend lead /bin/sh
     } else {
         set lead {}
         if {[dict size [dict get $h env]] > 0} {
@@ -395,9 +401,9 @@ proc jcode::isolate::kill {co {why ""}} {
         host - file - thread {
             set marker $extra
             foreach g [Groups $marker] { catch {exec kill -KILL -- -$g} }
-            if {$kind eq "host"} { foreach p [pid $w] { catch {exec kill -KILL $p} } }
+            if {$kind eq "host"} { foreach p [pid $w] { KillPid $p } }
         }
-        prog { foreach p [pid $w] { catch {exec kill -KILL $p} } }
+        prog { foreach p [pid $w] { KillPid $p } }
         sock { catch {::close $w} }
         vm {
             # The end of the guest gives its channel no end of file:
@@ -408,6 +414,16 @@ proc jcode::isolate::kill {co {why ""}} {
             catch {fileevent $w readable {}}
             after 0 [list jcode::isolate::Wake $co $w]
         }
+    }
+}
+
+# Ends the process PID: SIGKILL on Unix, and on Windows taskkill with
+# its tree of child processes.
+proc jcode::isolate::KillPid {p} {
+    if {$::tcl_platform(platform) eq "windows"} {
+        catch {exec taskkill /F /T /PID $p}
+    } else {
+        catch {exec kill -KILL $p}
     }
 }
 

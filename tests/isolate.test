@@ -24,6 +24,13 @@ test isolate-1 {the level none writes outside the work folder: it is no sandbox}
     runIn $h "echo x > [list $out/none.txt]; cat [list $out/none.txt]"
 } -result {0 x}
 
+test isolate-1b {none: a value of --env keeps its quotes and spaces, and a bad name is an error} -body {
+    set h [jcode::isolate::open none $wroot 0 all [dict create env [list GREETING "it's a \$HOME `x`"]]]
+    set a [runIn $h {printf '%s' "$GREETING"}]
+    set b [catch {jcode::isolate::argv [dict create mode all level none env {{A B} 1}] true $wroot} e]
+    list $a $b $e
+} -result {{0 {it's a $HOME `x`}} 1 {a bad variable name: A B}}
+
 test isolate-2 {process: a write in the work folder works, and a write outside fails} -constraints process -body {
     set h [jcode::isolate::open process $wroot 0 all]
     set a [runIn $h "echo in > in.txt && cat in.txt"]

@@ -43,7 +43,7 @@ proc jcode::daemon::Token {state} {
     if {![file exists $f]} {
         jcode::u::spit $f [jcode::u::randhex 32] 0o600
     }
-    file attributes $f -permissions 00600
+    jcode::u::private $f 00600
     string trim [jcode::u::slurp $f]
 }
 
@@ -62,7 +62,7 @@ proc jcode::daemon::start {state addr port} {
     variable config
     variable sessions
     file mkdir $state
-    file attributes $state -permissions 00700
+    jcode::u::private $state 00700
     set ::jcode::daemon::state [file normalize $state]
     set token [Token $state]
     set config [Config $state]

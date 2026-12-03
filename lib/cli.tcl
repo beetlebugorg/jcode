@@ -117,7 +117,7 @@ proc jcode::cli::Clone {src dir branch seed} {
     exec git -C $dir checkout --quiet -b $branch 2>@1
     if {$seed ne ""} {
         if {![file isdirectory $seed]} { error "no folder $seed for --seed-cache" }
-        exec cp -a -- [file normalize $seed] [file join $dir [file tail $seed]]
+        file copy -- [file normalize $seed] [file join $dir [file tail $seed]]
     }
     string trim [exec git -C $dir rev-parse HEAD]
 }

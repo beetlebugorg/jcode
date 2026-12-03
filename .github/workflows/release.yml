@@ -1,0 +1,44 @@
+# The release files of a tag v*: `ztcl build` makes the program for each
+# platform from the runtime of the ztcl release of that platform, and
+# the release gets each file and SHA256SUMS. ztcl has no release for
+# arm64 Windows, so jcode has none either.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+env:
+  ZTCL_VERSION: "1.0.0-beta.8"
+jobs:
+  build:
+    name: Build the release files
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Download the ztcl runtimes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          gh release download "v${ZTCL_VERSION}" -R beetlebugorg/ztcl -p "ztcl-${ZTCL_VERSION}-*" -p SHA256SUMS
+          sha256sum -c --ignore-missing SHA256SUMS
+          for f in ztcl-${ZTCL_VERSION}-*.tar.gz; do tar xzf "$f"; done
+          unzip -q "ztcl-${ZTCL_VERSION}-x86_64-windows.zip"
+      - name: Build
+        run: |
+          r="$RUNNER_TEMP/ztcl-${ZTCL_VERSION}"
+          ztcl="$r-x86_64-linux-musl/ztcl"
+          v="${GITHUB_REF_NAME#v}"
+          mkdir -p dist
+          for t in x86_64-linux:x86_64-linux-musl aarch64-linux:aarch64-linux-musl x86_64-macos:x86_64-macos aarch64-macos:aarch64-macos x86_64-windows:x86_64-windows; do
+            target="${t%%:*}"; rel="${t#*:}"; exe=; case "$target" in *windows) exe=.exe ;; esac
+            rm -rf build
+            "$ztcl" build --target "$target" --runtime "$r-$rel/ztcl$exe"
+            cp "build/jcode$exe" "dist/jcode-$v-$target$exe"
+          done
+          (cd dist && sha256sum * > SHA256SUMS)
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --draft --title "jcode ${GITHUB_REF_NAME#v}" --notes "See CHANGELOG.md." dist/*

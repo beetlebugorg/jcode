@@ -179,7 +179,7 @@ proc jcode::tools::Do {root iso name in} {
 # gives the new file the permissions of the old one (such as the
 # execute bit).
 proc jcode::tools::Keep {p script} {
-    set old [expr {[file isfile $p] ? [file attributes $p -permissions] : ""}]
+    set old [expr {[file isfile $p] && $::tcl_platform(platform) eq "unix" ? [file attributes $p -permissions] : ""}]
     uplevel 1 $script
     if {$old ne ""} { file attributes $p -permissions $old }
 }
