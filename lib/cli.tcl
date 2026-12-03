@@ -86,8 +86,17 @@ proc harness::cli::call {state method path {body ""}} {
     return $v
 }
 
+# The four token counts: input, output, cache read, cache write.
+proc harness::cli::Tok {m} {
+    set out {}
+    foreach {k t} {in in out out cache_read cr cache_write cw} {
+        lappend out $t[expr {[dict exists $m $k] ? [dict get $m $k] : 0}]
+    }
+    join $out " "
+}
+
 proc harness::cli::Short {m} {
-    set s "[dict get $m id] [dict get $m state] [dict get $m level] turns [dict get $m turns]/[dict get $m max_turns] tokens [dict get $m tokens] [dict get $m model] [dict get $m dir]"
+    set s "[dict get $m id] [dict get $m state] [dict get $m level] turns [dict get $m turns]/[dict get $m max_turns] tokens [dict get $m tokens] ([Tok $m]) [dict get $m model] [dict get $m dir]"
     if {[dict get $m question] ne ""} {
         append s " | asks: [harness::u::line [dict get $m question] 200]"
     } elseif {[dict get $m reason] ne ""} {

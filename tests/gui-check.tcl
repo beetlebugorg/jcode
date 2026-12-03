@@ -12,7 +12,7 @@ harness::gui::build
 harness::gui::Refresh
 proc fail {t} { puts "gui FAIL: $t"; exit 1 }
 if {[lindex $harness::gui::ids 0] ne "a1"} { fail "no agent a1 in the list: $harness::gui::ids" }
-if {![string match "a1  waiting  none *" [.p.l.agents get 0]]} { fail "the list row: [.p.l.agents get 0]" }
+if {![string match "a1  waiting  none  *" [.p.l.agents get 0]]} { fail "the list row: [.p.l.agents get 0]" }
 .p.l.agents selection set 0
 harness::gui::Select
 if {![string match "*ask Which color?*" [.p.r.log get 1.0 end]]} { fail "the transcript: [.p.r.log get 1.0 end]" }

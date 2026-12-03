@@ -69,7 +69,7 @@ proc harness::gui::Refresh {} {
     .p.l.agents delete 0 end
     foreach m [dict get $r agents] {
         lappend ids [dict get $m id]
-        .p.l.agents insert end "[dict get $m id]  [dict get $m state]  [dict get $m level]  [file tail [dict get $m dir]]"
+        .p.l.agents insert end "[dict get $m id]  [dict get $m state]  [dict get $m level]  [dict get $m tokens]  [file tail [dict get $m dir]]"
         if {[dict get $m id] eq $open} {
             set status [harness::u::line [harness::cli::Short $m] 200]
             .p.l.agents selection set end

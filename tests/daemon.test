@@ -97,7 +97,7 @@ test daemon-7 {stop, then a send is refused} -body {
     set id [cli start --dir $::dw --model fake:$fake --brief $brief --isolation none]
     cli wait $id --timeout 20
     list [cli stop $id] [cli send $id more]
-} -result {{a2 stopped none turns 2/40 tokens 240 fake:*} {ERR 409: the agent a2 is stopped}} -match glob
+} -result {{a2 stopped none turns 2/40 tokens 240 (in200 out40 cr0 cw0) fake:*} {ERR 409: the agent a2 is stopped}} -match glob
 
 test daemon-8 {a restart keeps the agents and their transcripts} -body {
     exec kill $::dpid

@@ -9,7 +9,8 @@
 # of model calls before this one), and dir (a folder for the request
 # files). The call must run in a coroutine: it yields until the reply.
 # It gives a dict: ok 1, message (the JSON of the reply message), texts,
-# uses (a list of {id name input}), stop, in, and out; or ok 0 and error.
+# uses (a list of {id name input}), stop, and the token counts in, out,
+# cache_read, and cache_write; or ok 0 and error.
 #
 # MODEL picks the provider:
 #   fake:PATH   The fake provider for tests. PATH is a JSON array of
@@ -80,7 +81,9 @@ proc harness::provider::Bedrock {model req} {
         set d [Parts $msg]
         dict set d ok 1
         dict set d stop [harness::u::tval [harness::u::tget $tree stopReason]]
-        foreach {k key} {in inputTokens out outputTokens} {
+        # Bedrock counts the prompt cache apart: the four counts add up to
+        # the tokens of the call.
+        foreach {k key} {in inputTokens out outputTokens cache_read cacheReadInputTokens cache_write cacheWriteInputTokens} {
             set n [harness::u::tval [harness::u::tget $tree usage $key]]
             dict set d $k [expr {[string is integer -strict $n] ? $n : 0}]
         }
@@ -122,7 +125,7 @@ proc harness::provider::FakeReply {step n} {
     set d [Parts $msg]
     dict set d ok 1
     dict set d stop [expr {$i > 0 ? "tool_use" : "end_turn"}]
-    foreach {k v} {in 100 out 20} {
+    foreach {k v} {in 100 out 20 cache_read 0 cache_write 0} {
         set x [harness::u::tval [harness::u::tget $step $k]]
         dict set d $k [expr {$x eq "" ? $v : $x}]
     }

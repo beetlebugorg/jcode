@@ -102,7 +102,7 @@ async function loadAgents() {
     name.textContent = a.id + " " + a.dir.split("/").pop();
     const st = document.createElement("div");
     st.className = "state";
-    st.textContent = a.state + " | isolation " + a.level + " | turns " + a.turns + " | " + a.model;
+    st.textContent = a.state + " | isolation " + a.level + " | turns " + a.turns + " | tokens " + a.tokens + " (in " + a.in + " out " + a.out + " cr " + a.cache_read + " cw " + a.cache_write + ") | " + a.model;
     li.append(name, st);
     li.onclick = () => select(a.id);
     ul.append(li);

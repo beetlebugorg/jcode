@@ -30,7 +30,7 @@ namespace eval harness::agent {
     variable system {You are a coding agent. You work only in your work folder, with your tools. Paths are relative to the work folder. Keep each answer short. When you need a decision or facts that you do not have, call ask_coordinator. When the work is done, give a short summary of the result and end your turn.}
     variable metaSchema {object {id string model string dir string level string net bool run string
         state string reason string question string turns int max_turns int tokens int max_tokens int
-        max_out int in int out int created int seq int}}
+        max_out int in int out int cache_read int cache_write int created int seq int}}
 }
 
 proc harness::agent::Dir {id} {
@@ -59,7 +59,7 @@ proc harness::agent::init {stateRoot} {
             puts stderr "skip the agent $id: $e"
             continue
         }
-        set A($id) $m
+        set A($id) [dict merge {cache_read 0 cache_write 0} $m]
         set M($id) $msgs
         if {[dict get $m state] eq "running"} {
             dict set A($id) state waiting
@@ -154,7 +154,7 @@ proc harness::agent::start {opts} {
     set A($id) [dict create id $id model [dict get $o model] dir $dir level [dict get $o level] \
         net [string is true [dict get $o net]] run $run state running reason "" question "" turns 0 \
         max_turns [dict get $o max_turns] tokens 0 max_tokens [dict get $o max_tokens] \
-        max_out [dict get $o max_out] in 0 out 0 created [harness::u::now] seq 0]
+        max_out [dict get $o max_out] in 0 out 0 cache_read 0 cache_write 0 created [harness::u::now] seq 0]
     set M($id) {}
     set Iso($id) $iso
     harness::u::spit [file join [Dir $id] brief.txt] [dict get $o brief] 0o600
@@ -382,9 +382,12 @@ proc harness::agent::Run {id input} {
                 SetState $id waiting "the model call failed: send a text to try again"
                 break
             }
-            dict incr A($id) in [dict get $r in]
-            dict incr A($id) out [dict get $r out]
-            dict incr A($id) tokens [expr {[dict get $r in] + [dict get $r out]}]
+            # The token cap counts each token of the call: the input, the
+            # output, and the reads and writes of the prompt cache.
+            foreach k {in out cache_read cache_write} {
+                dict incr A($id) $k [dict get $r $k]
+                dict incr A($id) tokens [dict get $r $k]
+            }
             lappend M($id) [dict get $r message]
             SaveMessages $id
             SaveMeta $id

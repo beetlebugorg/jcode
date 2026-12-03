@@ -31,6 +31,14 @@ test agent-2 {the token cap ends the agent} -body {
     list [state $id] [dict get [harness::agent::meta $id] reason]
 } -result {ended {the cap of 1000 tokens is reached}}
 
+test agent-2b {the token cap counts the reads and writes of the prompt cache} -body {
+    set m [fake {[{"tools":[{"name":"list_files","input":{}}],"in":10,"out":20,"cache_read":700,"cache_write":300},{"text":"x"}]}]
+    set id [harness::agent::start [dict create model $m dir $w brief go max_tokens 1000]]
+    waitFor {expr {[state $id] ne "running"}}
+    set a [harness::agent::meta $id]
+    list [state $id] [dict get $a tokens] [dict get $a in] [dict get $a out] [dict get $a cache_read] [dict get $a cache_write] [harness::cli::Tok $a]
+} -result {ended 1030 10 20 700 300 {in10 out20 cr700 cw300}}
+
 test agent-3 {a question waits for the answer, and the answer goes to the model as the tool result} -body {
     set m [fake {[{"tools":[{"name":"ask_coordinator","input":{"question":"Red or blue?"}}]},{"text":"ok"}]}]
     set id [harness::agent::start [dict create model $m dir $w brief go]]
@@ -65,7 +73,7 @@ test agent-6 {a stop ends a long command} -body {
     set t0 [clock milliseconds]
     harness::agent::stop $id
     list [state $id] [expr {[clock milliseconds] - $t0 < 2000}] [catch {harness::agent::send $id more} e] $e
-} -result {stopped 1 1 {the agent a6 is stopped}}
+} -result {stopped 1 1 {the agent a7 is stopped}}
 
 test agent-7 {a model error waits, and a send tries again} -body {
     set m [fake {[{"error":"throttled"},{"text":"back"}]}]
@@ -95,10 +103,10 @@ test agent-9 {a restart keeps each agent and its transcript, and a running agent
     harness::agent::init $st
     list [llength [harness::agent::ids]] [state $id] [dict get [harness::agent::meta $id] reason] \
         [expr {[llength [harness::agent::read $id 0]] == $before + 1}]
-} -result {8 waiting {the daemon restarted} 1}
+} -result {9 waiting {the daemon restarted} 1}
 
 test agent-10 {after a restart, a send goes on from the messages} -body {
-    set id a8
+    set id a9
     harness::agent::send $id "go on"
     waitFor {expr {[state $id] ne "running"}}
     set msgs [split [string trim [harness::u::slurp [file join $st agents $id messages.jsonl]]] \n]
