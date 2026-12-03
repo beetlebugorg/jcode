@@ -123,7 +123,7 @@ test cloud-5 {the reaper ends a fake instance after its deadline, and the limit 
 
 test cloud-6 {a job unpacks the cache of the config, saves it again with --save-cache, and the daemon copies it to cache/ of the store} -constraints coroutine -body {
     set f [file join [tmpdir cfake6] f.json]
-    jcode::u::spit $f {[{"text":"warm","tools":[{"name":"run","input":{"command":"true"}}]},
+    jcode::u::spit $f {[{"text":"warm","tools":[{"name":"run","input":{"command":"mkdir -p build && echo x > build/out.txt"}}]},
      {"text":"done","tools":[{"name":"finish","input":{"report":"ok"}}]}]}
     file delete $::cstore/cache/zc.tgz
     exec tar czf $::cstore/cache/zc.tgz -C [tmpdir czsrc2] .
@@ -131,8 +131,9 @@ test cloud-6 {a job unpacks the cache of the config, saves it again with --save-
     set w [ccli wait $id --timeout 40]
     after 1500
     set r [ccli read $id]
-    list $id [string match "a2 done cloud*" $w] [string match "*saved the cache zc.tgz*" $r] [file exists $::cstore/cache/zc.tgz]
-} -result {a2 1 1 1}
+    list $id [string match "a2 done cloud*" $w] [string match "*saved the cache zc.tgz*" $r] [file exists $::cstore/cache/zc.tgz] \
+        [string match "*note: cloud: left out of the commit: build/out.txt*" $r] [string match "*the agent made no change*" $r]
+} -result {a2 1 1 1 1 1}
 
 test cloud-7 {a bad cache name or folder is refused} -body {
     list [catch {jcode::cloud::CheckCache ../x.tgz /opt} a] $a [catch {jcode::cloud::CheckCache x.tgz opt} b] $b

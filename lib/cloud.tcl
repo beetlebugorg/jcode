@@ -759,6 +759,17 @@ proc jcode::cloud::Result {} {
     set base [dict get $W j base]
     catch {
         exec git -C $work add -A 2>@1
+        # No generated file, no binary file, and no file over 5 MB goes
+        # into the commit of the worker; a note names each one.
+        foreach line [split [exec git -C $work diff --cached --numstat] \n] {
+            if {$line eq ""} continue
+            lassign [split $line \t] add del path
+            set big [expr {[file isfile [file join $work $path]] && [file size [file join $work $path]] > 5 << 20}]
+            if {($add eq "-" && $del eq "-") || $big || [regexp $::jcode::pr::generated $path]} {
+                exec git -C $work rm --cached --quiet -- $path 2>@1
+                jcode::agent::Log $id note "cloud: left out of the commit: $path"
+            }
+        }
         set first [lindex [split [dict get $W j brief] \n] 0]
         exec git -C $work commit --quiet -m "jcode [dict get $W j id]: [string range $first 0 60]" 2>@1
     }
