@@ -35,6 +35,9 @@ proc jcode::cli::usage {} {
   %P stop ID                            stop the agent
 States: running, asks, done, stalled, failed (send goes on), capped, stopped.
   %P pr ID --issue N [--dry-run]       pushes the commits of ID as jcode/N-SLUG and opens a pull request
+  %P cloud run --dir D --command CMD --out DIR [--script F] [--result PATH]
+        [--instance-type T] [--limit S] [--disk GB] [--env K=V]... [--save-cache NAME=DIR]...
+                                       one command on one instance, with no model
   %P cloud ls | reap                   the instances of the level cloud; reap ends each one past its deadline
   %P tui                                the terminal client
   %P gui                                the window client (ztk)
@@ -52,7 +55,7 @@ proc jcode::cli::parse {argv home} {
     set flags {--port 1 --bind 1 --dir 1 --model 1 --brief 1 --isolation 1 --net 0 --run 1
         --max-turns 1 --max-tokens 1 --max-out 1 --since 1 --full 0 --json 0 --timeout 1 --state 1 --home 1
         --idle-timeout 1 --exec-timeout 1 --mem 1 --write 1 --env 1 --check 1 --clone 1 --branch 1 --seed-cache 1
-        --instance-type 1 --save-cache 1 --issue 1 --dry-run 0}
+        --instance-type 1 --save-cache 1 --issue 1 --dry-run 0 --command 1 --script 1 --result 1 --limit 1 --disk 1 --out 1}
     # The flags that can come more than once: a list.
     set many {--write --env --check --save-cache}
     set rest {}
@@ -298,7 +301,21 @@ proc jcode::cli::run {plan {stdin ""}} {
                     set r [dict get [call $st POST /api/cloud/reap] reaped]
                     return [expr {[llength $r] ? "terminated: [join $r { }]" : "no instance past its deadline"}]
                 }
-                default { error "use: $::jcode::NAME cloud ls | reap" }
+                run {
+                    foreach k {dir command out} { if {![dict exists $plan $k]} { error "cloud run needs --$k" } }
+                    set c [jcode::u::parse [jcode::u::slurp [file join $st config.json]]]
+                    if {![dict exists $c cloud]} { error "no `cloud` in [file join $st config.json]" }
+                    jcode::cloud::configure [dict get $c cloud] $::jcode::daemon::src $::jcode::daemon::runner [dict get $plan home]
+                    set o [dict create dir [file normalize [dict get $plan dir]] command [dict get $plan command]]
+                    foreach {k key} {script script result result instance-type instance_type limit limit_s disk disk_gb} {
+                        if {[dict exists $plan $k]} { dict set o $key [dict get $plan $k] }
+                    }
+                    if {[dict exists $o script]} { dict set o script [file normalize [dict get $o script]] }
+                    if {[dict exists $plan env]} { dict set o env [Pairs [dict get $plan env]] }
+                    if {[dict exists $plan save-cache]} { dict set o save [Pairs [dict get $plan save-cache]] }
+                    exit [jcode::cloud::runCmd $o [file normalize [dict get $plan out]]]
+                }
+                default { error "use: $::jcode::NAME cloud ls | reap | run" }
             }
         }
         diff {

@@ -39,7 +39,7 @@ namespace eval jcode::cloud {
         max_instances 8 day_usd 20 limit_s 7200 poll_ms 2000 reap_ms 300000 answer_s 1800
         prices {c7g.2xlarge 0.12 t4g.micro 0.004 t4g.small 0.007 t4g.medium 0.014}
         ztcl_version 1.0.0-beta.8
-        ztcl_sha256 ""}
+        ztcl_sha256 "" disk_gb 30}
     variable conf {}
     # The folder of main.tcl, and the runner of a fake instance.
     variable src ""
@@ -115,6 +115,132 @@ proc jcode::cloud::Redact {text} {
     }
     regsub -all {(^|[^0-9])[0-9]{12}([^0-9]|$)} $text {\1ACCOUNT\2} text
     return $text
+}
+
+# A job with a command and no model (jcode cloud run): runs COMMAND with
+# sh in the work tree; JOB_SCRIPT names the script of the job, if any. It
+# puts the log each 10 s, and at the end the log, the exit code, and the
+# file or folder RESULT of the tree as result.tgz. The command stops
+# 2 min before the time limit of the instance, so its log comes back.
+proc jcode::cloud::CommandJob {store job dir work j cacheS} {
+    set p jobs/$job/out
+    set log $dir/log.txt
+    set ex $dir/exit.txt
+    file delete $ex
+    set script $dir/job.sh
+    if {![get $store jobs/$job/in/job.sh $script]} { jcode::u::spit $script "" }
+    set env [expr {[dict exists $j env] ? [dict get $j env] : {}}]
+    set exports ""
+    dict for {k v} $env {
+        if {![regexp {^[A-Za-z_][A-Za-z0-9_]*$} $k]} { error "a bad variable name: $k" }
+        append exports "export $k='[string map [list ' {'\''}] $v]'; "
+    }
+    set sh "${exports}JOB_SCRIPT='$script'; export JOB_SCRIPT; cd '$work' && ( [dict get $j command]
+) > '$log' 2>&1 < /dev/null; echo \$? > '$ex.tmp'; mv '$ex.tmp' '$ex'"
+    set start [clock seconds]
+    set pid [exec setsid sh -c $sh &]
+    jcode::u::spit $dir/timing.json [jcode::u::jo setup_s [jcode::u::jn [format %.1f [expr {([clock milliseconds] - $::jcode::cloud::workerStart) / 1000.0}]]] \
+        cache_s [jcode::u::jn [format %.1f $cacheS]] ready [jcode::u::jn $start]]
+    put $store $p/timing.json $dir/timing.json
+    set stop [expr {[dict get $j deadline] - 120}]
+    set last 0
+    while {![file exists $ex]} {
+        after 10000
+        if {[clock seconds] > $stop} {
+            catch {exec kill -TERM -$pid}
+            after 5000
+            catch {exec kill -KILL -$pid}
+            jcode::u::spit $ex 124
+            set f [open $log a]; puts $f "\njcode: the command stopped at the time limit"; close $f
+            break
+        }
+        if {[file exists $log] && [file mtime $log] != $last} {
+            set last [file mtime $log]
+            catch {put $store $p/log.txt $log}
+        }
+        if {[clock seconds] - $last >= 30} { putText $store $p/beat [clock seconds] }
+    }
+    if {[file exists $log]} { put $store $p/log.txt $log }
+    set r [dict get $j result]
+    if {$r ne "" && [file exists [file join $work $r]]} {
+        if {[catch {exec tar czf $dir/result.tgz -C $work $r 2>@1} e]} {
+            puts stderr "jcode worker: the result: $e"
+        } else { put $store $p/result.tgz $dir/result.tgz }
+    }
+    foreach c [dict get $j save] {
+        set from [CacheDir $store $dir [dict get $c dir]]
+        if {[file isdirectory $from]} {
+            set f [file join $dir [dict get $c name]]
+            if {![catch {exec tar czf $f -C $from . 2>@1} e]} { put $store $p/save/[dict get $c name] $f }
+        }
+    }
+    putText $store $p/exit [string trim [jcode::u::slurp $ex]]
+    putText $store $p/end [clock seconds]
+}
+
+# jcode cloud run: one command on one instance, from this process, with
+# no daemon and no model. O has dir, command, and the options script,
+# result, instance_type, limit_s, disk_gb, env, and save; OUT is the
+# folder of the log, the exit code, and the result. It prints the new
+# lines of the log while the command runs, and gives the exit code of
+# the command.
+proc jcode::cloud::runCmd {o out} {
+    set why [check]
+    if {$why ne ""} { error $why }
+    set id r[clock seconds]
+    set c [begin $id $o]
+    set inst [dict get $c instance]
+    set p jobs/[dict get $c job]/out
+    set store [Store]
+    file mkdir $out
+    puts "jcode: $inst ([dict get $c instance_type]) runs the command; time limit [expr {([dict get $c deadline] - [dict get $c launched]) / 60}] min"
+    flush stdout
+    set shown 0
+    set code ""
+    try {
+        while 1 {
+            set done [get $store $p/end $out/.end]
+            if {[get $store $p/log.txt $out/log.txt]} {
+                set text [jcode::u::slurpAny $out/log.txt]
+                if {[string length $text] > $shown} {
+                    puts -nonewline [string range $text $shown end]
+                    flush stdout
+                    set shown [string length $text]
+                }
+            }
+            if {$done} break
+            if {[clock seconds] > [dict get $c launched] + 180 && ![Alive2 $inst]} {
+                set code 125
+                get $store $p/worker.log $out/worker.log
+                puts "jcode: the instance $inst ended with no result; see $out/worker.log"
+                break
+            }
+            after 5000
+        }
+        if {$code eq ""} {
+            get $store $p/exit $out/exit.txt
+            set code [string trim [jcode::u::slurp $out/exit.txt]]
+            if {[get $store $p/result.tgz $out/result.tgz]} { puts "jcode: the result is in $out/result.tgz" }
+            foreach s [Saves $o] {
+                if {[catch {copy $store $p/save/[dict get $s name] cache/[dict get $s name]} e]} {
+                    puts "jcode: the cache [dict get $s name] was not saved: [jcode::u::line [Redact $e] 200]"
+                } else { puts "jcode: saved the cache [dict get $s name]" }
+            }
+        }
+    } finally {
+        file delete $out/.end
+        catch {terminate $inst}
+    }
+    set secs [expr {[clock seconds] - [dict get $c launched]}]
+    puts "jcode: exit $code; the instance ran [expr {($secs + 59) / 60}] min and cost [Usd [dict get $c instance_type] $secs] USD"
+    if {![string is integer -strict $code]} { set code 125 }
+    return $code
+}
+
+# 1 while the instance ID runs.
+proc jcode::cloud::Alive2 {id} {
+    foreach i [instances] { if {[dict get $i id] eq $id} { return 1 } }
+    return 0
 }
 
 # --- The store -----------------------------------------------------
@@ -209,13 +335,13 @@ proc jcode::cloud::Launch {type deadline} {
     }
     CheckProfile
     set ud [file join [Tmp] ud-[pid]-[incr ::jcode::cloud::seq].sh]
-    jcode::u::spit $ud [UserData $deadline] 0o600
     set tags "\[{Key=jcode,Value=1},{Key=jcode:deadline,Value=$deadline}\]"
     # TYPE and SUBNET are lists. The launch takes the first pair of a type
     # and a zone with capacity, in the order of the types.
     set tried {}
     try {
         foreach t $type {
+            jcode::u::spit $ud [UserData $deadline [Arch $t]] 0o600
             foreach subnet [dict get $conf subnet] {
                 if {![catch {LaunchIn $subnet $t $ud $tags} r]} {
                     set id [dict get [lindex [dict get [jcode::u::parse $r] Instances] 0] InstanceId]
@@ -229,9 +355,19 @@ proc jcode::cloud::Launch {type deadline} {
     error "no Spot capacity for [join $tried {, }]"
 }
 
+# The architecture of an instance type: a family with a g after its
+# generation (c7g, m7g, t4g, c8g, r8gd) is arm64.
+proc jcode::cloud::Arch {type} {
+    expr {[regexp {^[a-z]+[0-9]+g[a-z]*\.} $type] ? "aarch64" : "x86_64"}
+}
+
 proc jcode::cloud::LaunchIn {subnet type ud tags} {
     variable conf
-    set r [Aws ec2 run-instances --image-id resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64 \
+    variable disk
+    set ami [expr {[Arch $type] eq "aarch64" ? "arm64" : "x86_64"}]
+    set gb [expr {[info exists disk] && $disk ne "" ? $disk : [dict get $conf disk_gb]}]
+    set r [Aws ec2 run-instances --image-id resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-$ami \
+            --block-device-mappings "DeviceName=/dev/xvda,Ebs={VolumeSize=$gb,VolumeType=gp3,DeleteOnTermination=true}" \
             --instance-type $type --count 1 --iam-instance-profile Name=jcode-worker \
             --subnet-id $subnet --security-group-ids [dict get $conf security_group] \
             --instance-market-options {MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}} \
@@ -243,14 +379,18 @@ proc jcode::cloud::LaunchIn {subnet type ud tags} {
 
 # The user data of an instance. It has no secret and names no job: the
 # instance finds its prefix from the user id of its own session.
-proc jcode::cloud::UserData {deadline} {
+proc jcode::cloud::UserData {deadline {arch aarch64}} {
     variable conf
     set v [dict get $conf ztcl_version]
-    set name ztcl-$v-aarch64-linux-musl
+    set name ztcl-$v-$arch-linux-musl
+    # ztcl_sha256: one SHA-256 (of the arm64 file), or a dict ARCH SHA.
+    set sums [dict get $conf ztcl_sha256]
+    set sha [expr {[llength $sums] == 1 ? ($arch eq "aarch64" ? $sums : "") : ([dict exists $sums $arch] ? [dict get $sums $arch] : "")}]
+    if {$sha eq ""} { error "no ztcl_sha256 for $arch in `cloud` of config.json" }
     set min [expr {max(1, ($deadline - [clock seconds]) / 60)}]
     set path [join [lmap d [dict get $conf path] { string cat $d : }] ""]
     if {![regexp {^[A-Za-z0-9_./:-]*$} $path]} { error "a bad folder in `path`: [dict get $conf path]" }
-    string map [list @PATH@ $path @MIN@ $min @V@ $v @NAME@ $name @SHA@ [dict get $conf ztcl_sha256] @B@ [dict get $conf bucket] @R@ [dict get $conf region]] {#!/bin/bash
+    string map [list @PATH@ $path @MIN@ $min @V@ $v @NAME@ $name @SHA@ $sha @B@ [dict get $conf bucket] @R@ [dict get $conf region]] {#!/bin/bash
 # jcode worker: one job, then the instance terminates.
 shutdown -h +@MIN@
 cd /root
@@ -439,6 +579,14 @@ proc jcode::cloud::copy {store from to} {
 proc jcode::cloud::begin {id o} {
     variable conf
     variable src
+    variable disk
+    set o [dict merge {model "" brief "" run off max_turns 0 max_tokens 0 max_out 0 idle_timeout 0 exec_timeout 0
+        command "" script "" result "" limit_s "" disk_gb ""} $o]
+    set cmd [dict get $o command]
+    set disk [dict get $o disk_gb]
+    if {$disk ne "" && (![string is integer -strict $disk] || $disk < 8 || $disk > 2000)} { error "a bad disk size: $disk (8 to 2000 GB)" }
+    set limit [expr {[dict get $o limit_s] ne "" ? [dict get $o limit_s] : [dict get $conf limit_s]}]
+    if {![string is integer -strict $limit] || $limit < 300 || $limit > 39600} { error "a bad time limit: $limit (300 to 39600 s)" }
     set dir [dict get $o dir]
     if {[catch {exec git -C $dir rev-parse HEAD} base]} { error "the level cloud needs a git repository with a commit: $dir" }
     set base [string trim $base]
@@ -447,20 +595,21 @@ proc jcode::cloud::begin {id o} {
     }
     # The commits of the agent carry the git identity of the work folder.
     foreach k {name email} {
+        if {$cmd ne ""} { set who($k) ""; continue }
         if {[catch {exec git -C $dir config user.$k} who($k)] || [string trim $who($k)] eq ""} {
             error "the work folder has no git user.$k: set user.name and user.email (git config) before a cloud job"
         }
         set who($k) [string trim $who($k)]
     }
     variable rules
-    set brief "[string trimright [dict get $o brief]]\n\n$rules"
+    set brief [expr {$cmd eq "" ? "[string trimright [dict get $o brief]]\n\n$rules" : ""}]
     set type [expr {[dict exists $o instance_type] && [dict get $o instance_type] ne "" ? [dict get $o instance_type] : [dict get $conf instance_type]}]
     foreach t $type { if {![regexp {^[a-z0-9]+\.[a-z0-9]+$} $t]} { error "a bad instance type \"$t\"" } }
     if {![llength $type]} { error "no instance type" }
     Limits $type
     set tmp [file join [Tmp] job-[pid]-[incr ::jcode::cloud::seq]]
     file mkdir $tmp/src/lib
-    set deadline [expr {[clock seconds] + [dict get $conf limit_s]}]
+    set deadline [expr {[clock seconds] + $limit}]
     try {
         # The job first: a failure here starts no instance.
         exec git -C $dir bundle create $tmp/repo.bundle HEAD 2>@1
@@ -474,14 +623,16 @@ proc jcode::cloud::begin {id o} {
             idle_timeout [jcode::u::jn [dict get $o idle_timeout]] exec_timeout [jcode::u::jn [dict get $o exec_timeout]] \
             env [ztcl::json object {*}[concat {*}[lmap {k v} [expr {[dict exists $o env] ? [dict get $o env] : {}}] { list $k [jcode::u::js $v] }]]] \
             answer_s [jcode::u::jn [dict get $conf answer_s]] deadline [jcode::u::jn $deadline] \
+            command [jcode::u::js $cmd] result [jcode::u::js [dict get $o result]] \
             cache [jcode::u::jl [lmap c [Caches $o] { jcode::u::jo name [jcode::u::js [dict get $c name]] dir [jcode::u::js [dict get $c dir]] }]] \
             save [jcode::u::jl [lmap c [Saves $o] { jcode::u::jo name [jcode::u::js [dict get $c name]] dir [jcode::u::js [dict get $c dir]] }]]] 0o600
-        set inst [Launch $type $deadline]
+        try { set inst [Launch $type $deadline] } finally { set disk "" }
         set type [dict get $inst type]
         set p jobs/[dict get $inst prefix]/in
         set store [Store]
         put $store $p/job.json $tmp/job.json
         put $store $p/repo.bundle $tmp/repo.bundle
+        if {[dict get $o script] ne ""} { put $store $p/job.sh [dict get $o script] }
         # A cache goes in by a copy inside the store: the worker reads
         # only the keys of its own job.
         foreach c [Caches $o] { copy $store cache/[dict get $c name] $p/cache/[dict get $c name] }
@@ -534,6 +685,10 @@ proc jcode::cloud::Mirror {id} {
     set store [Store]
     set adir [jcode::agent::Dir $id]
     set tag [string map {: -} [dict get $m job]]
+    # The end first: the meta and the transcript after it are the last.
+    set end [file join [Tmp] $tag-end]
+    set ended [get $store $p/end $end]
+    file delete $end
     set tmp [file join [Tmp] $tag-meta.json]
     if {[get $store $p/meta.json $tmp]} {
         set r [jcode::u::parse [jcode::u::slurp $tmp]]
@@ -563,9 +718,7 @@ proc jcode::cloud::Mirror {id} {
             } elseif {$late <= 300} { unset -nocomplain Beat($id) }
         }
     }
-    set end [file join [Tmp] $tag-end]
-    if {[get $store $p/end $end]} {
-        file delete $end
+    if {$ended} {
         Finish $id
         return 0
     }
@@ -671,6 +824,10 @@ proc jcode::cloud::worker {store job dir} {
     set work [file join $dir work]
     file delete -force $work
     exec git clone --quiet $dir/repo.bundle $work 2>@1
+    if {[dict exists $j command] && [dict get $j command] ne ""} {
+        exec git -C $work checkout --quiet [dict get $j base] 2>@1
+        return [CommandJob $store $job $dir $work $j $cacheS]
+    }
     if {[dict get $j user_name] eq "" || [dict get $j user_email] eq ""} { error "the job has no git identity" }
     exec git -C $work config user.name [dict get $j user_name]
     exec git -C $work config user.email [dict get $j user_email]

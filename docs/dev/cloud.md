@@ -46,6 +46,9 @@ The ids of the account, the bucket, the subnet, and the group go only in the con
 | `prices` | `c7g.2xlarge 0.12`, `t4g.micro 0.004` | USD for each hour, for the cost of an instance. |
 | `ztcl_version`, `ztcl_sha256` | `1.0.0-beta.8`, none | The ztcl release of the worker, and the SHA-256 of its arm64 Linux file. |
 | `store` | none | The folder of the fake driver. |
+| `disk_gb` | 30 | The size of the disk of an instance. |
+
+An instance type with a `g` after its generation (`c7g`, `t4g`) is arm64; another is x86_64, and gets the x86_64 image and the x86_64 file of ztcl. Then `ztcl_sha256` is a dict: `aarch64 SHA x86_64 SHA`.
 
 ## The warm cache
 
