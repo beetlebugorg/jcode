@@ -7,9 +7,9 @@
 # failure. tools/test.sh starts it with the capabilities of the tests.
 
 set here [file dirname [file normalize [info script]]]
-set root [file dirname $here]
+set ::srcRoot [file dirname $here]
 foreach f {name util paths isolate tools provider agent http daemon cbor webauthn sig web cli tui} {
-    source [file join $root lib $f.tcl]
+    source [file join $::srcRoot lib $f.tcl]
 }
 set ::passed 0
 set ::failed 0

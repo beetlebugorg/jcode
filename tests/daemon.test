@@ -4,7 +4,7 @@
 # wait, stop), the refusals of the API, and a restart. The daemon
 # listens on 127.0.0.1 only and stops by its process id.
 
-set ::main [file join $root main.tcl]
+set ::main [file join $::srcRoot main.tcl]
 proc serve {state} {
     set log [file join $state.log]
     set pid [exec $::ztcl --allow file,channels,exec,socket,clock,event,thread,meter \

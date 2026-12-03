@@ -9,8 +9,8 @@ set ::have(crypto) [expr {![catch {package require ztcl::crypto}]}]
 set ::wst [tmpdir wstate]
 set ::wlog $::wst.log
 set ::wpid [exec $::ztcl --allow file,channels,exec,socket,clock,event,thread,meter \
-    --exec-env PATH=/usr/bin:/bin --tclsh [file join $root main.tcl] serve --state $::wst --port 0 >& $::wlog &]
-waitFor [list file exists [file join $::wst port]] 20000
+    --exec-env PATH=/usr/bin:/bin --tclsh [file join $::srcRoot main.tcl] serve --state $::wst --port 0 >& $::wlog &]
+if {![waitFor [list file exists [file join $::wst port]] 20000]} { error "no daemon: [harness::u::slurp $::wlog]" }
 after 200
 set ::wport [string trim [harness::u::slurp [file join $::wst port]]]
 regexp {one-time code for the first passkey: (\S+)} [harness::u::slurp $::wlog] -> ::wcode
@@ -59,7 +59,7 @@ exec kill $::wpid
 after 300
 file delete [file join $::wst port]
 set ::wpid [exec $::ztcl --allow file,channels,exec,socket,clock,event,thread,meter \
-    --exec-env PATH=/usr/bin:/bin --tclsh [file join $root main.tcl] serve --state $::wst --port $::wport >& $::wlog &]
+    --exec-env PATH=/usr/bin:/bin --tclsh [file join $::srcRoot main.tcl] serve --state $::wst --port $::wport >& $::wlog &]
 waitFor [list file exists [file join $::wst port]] 20000
 after 200
 regexp {one-time code for the first passkey: (\S+)} [harness::u::slurp $::wlog] -> ::wcode
