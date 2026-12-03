@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# The daemon as a process: the command line (start, list, send, read,
+# wait, stop), the refusals of the API, and a restart. The daemon
+# listens on 127.0.0.1 only and stops by its process id.
+
+set ::main [file join $root main.tcl]
+proc serve {state} {
+    set log [file join $state.log]
+    set pid [exec $::ztcl --allow file,channels,exec,socket,clock,event,thread,meter \
+        --exec-env PATH=/usr/bin:/bin --tclsh $::main serve --state $state --port 0 >& $log &]
+    file delete -force [file join $state port]
+    waitFor [list file exists [file join $state port]] 20000
+    after 100
+    return $pid
+}
+proc cli {args} {
+    set plan [harness::cli::parse [list {*}$args --state $::dst] ""]
+    if {[catch {harness::cli::run $plan} r]} { return "ERR $r" }
+    return $r
+}
+proc raw {method path headers {body ""}} {
+    set port [string trim [harness::u::slurp [file join $::dst port]]]
+    set h [list Host 127.0.0.1:$port {*}$headers]
+    set ch [socket 127.0.0.1 $port]
+    fconfigure $ch -translation binary
+    set req "$method $path HTTP/1.1\r\nConnection: close\r\nContent-Length: [string length $body]\r\n"
+    foreach {k v} $h { append req "$k: $v\r\n" }
+    puts -nonewline $ch "$req\r\n$body"
+    flush $ch
+    set d [read $ch]
+    close $ch
+    lindex [split $d " "] 1
+}
+
+set ::dst [tmpdir dstate]
+set ::dw [tmpdir dwork]
+harness::u::spit $::dw/a.txt "alpha\n"
+set brief [file join [tmpdir brief] brief.txt]
+harness::u::spit $brief "Read a.txt and ask me a question."
+set fake [file join [tmpdir dfake] f.json]
+harness::u::spit $fake {[{"text":"reading","tools":[{"name":"read_file","input":{"path":"a.txt"}}]},
+ {"tools":[{"name":"ask_coordinator","input":{"question":"Shall I go on?\u001b[31m"}}]},
+ {"text":"I go on.","tools":[{"name":"list_files","input":{}}],"delay":1500},
+ {"text":"finished"}]}
+set ::dpid [serve $::dst]
+set token [string trim [harness::u::slurp [file join $::dst token]]]
+
+test daemon-1 {the token file has the mode 0600, and the state folder 0700} -body {
+    list [file attributes [file join $::dst token] -permissions] [file attributes $::dst -permissions]
+} -result {00600 00700}
+
+test daemon-2 {start, wait for the question, read, send the answer, wait for the end} -body {
+    set id [cli start --dir $::dw --model fake:$fake --brief $brief --isolation none]
+    set w1 [cli wait $id --timeout 20]
+    set r1 [cli read $id]
+    set s [cli send $id yes go on]
+    set w2 [cli wait $id --timeout 20]
+    set r2 [cli read $id --since 6]
+    list $id [regexp {^a1 waiting none .* \| asks: Shall I go on\? \[31m$} $w1] $r1 [string match "a1 running*" $s] [string match "a1 waiting*the agent ended its turn" $w2] $r2
+} -result {a1 1 {1 brief: Read a.txt and ask me a question.
+2 agent: reading
+3 tool: read_file {"path":"a.txt"}
+4 result: ok: alpha 
+5 ask: Shall I go on? [31m} 1 1 {7 agent: I go on.
+8 tool: list_files {}
+9 result: ok: a.txt
+10 agent: finished}}
+
+test daemon-3 {read --full keeps the line ends and removes the escape bytes} -body {
+    cli read a1 --since 4 --full
+} -result {5 ask: Shall I go on? [31m
+6 user: coordinator: yes go on
+7 agent: I go on.
+8 tool: list_files {}
+9 result: ok: a.txt
+10 agent: finished}
+
+test daemon-4 {list gives one line for each agent} -body {
+    llength [split [cli list] \n]
+} -result 1
+
+test daemon-5 {the API refuses: no token, a bad token, a token with an Origin, a bad Host, a session POST with no session} -body {
+    set port [string trim [harness::u::slurp [file join $::dst port]]]
+    list [raw GET /api/agents {}] [raw GET /api/agents {Authorization {Bearer bad}}] \
+        [raw GET /api/agents [list Authorization "Bearer $token" Origin http://localhost:$port]] \
+        [raw GET /api/agents [list Authorization "Bearer $token" Host evil.example:$port]] \
+        [raw POST /api/agents/a1/stop [list Cookie sid=0123 Origin http://localhost:$port X-CSRF x]] \
+        [raw GET /api/agents [list Authorization "Bearer $token"]]
+} -result {401 401 403 421 401 200}
+
+test daemon-6 {a start with a level that the host cannot give fails with the reason} -body {
+    cli start --dir $::dw --model fake:$fake --brief $brief --isolation cloud
+} -result {ERR 400: no isolation level "cloud": use one of none, process, vm}
+
+test daemon-7 {stop, then a send is refused} -body {
+    set id [cli start --dir $::dw --model fake:$fake --brief $brief --isolation none]
+    cli wait $id --timeout 20
+    list [cli stop $id] [cli send $id more]
+} -result {{a2 stopped none turns 2/40 tokens 240 fake:*} {ERR 409: the agent a2 is stopped}} -match glob
+
+test daemon-8 {a restart keeps the agents and their transcripts} -body {
+    exec kill $::dpid
+    after 300
+    set ::dpid [serve $::dst]
+    list [lmap l [split [cli list] \n] { lrange $l 0 1 }] [llength [split [cli read a1] \n]]
+} -result {{{a1 waiting} {a2 stopped}} 10}
+
+test daemon-9 {an agent id with other characters is refused by the API} -body {
+    raw GET /api/agents/..%2ftoken/read [list Authorization "Bearer $token"]
+} -result 404
+
+catch {exec kill $::dpid}
