@@ -22,7 +22,7 @@ proc jcode::cli::usage {} {
   %P start --dir D --model M --brief FILE [--isolation none|process|vm|cloud] [--net]
         [--run off|all|WORD,WORD] [--max-turns N] [--max-tokens N] [--max-out N]
         [--idle-timeout S] [--exec-timeout S] [--mem SIZE] [--write PATH]... [--env K=V]...
-        [--check NAME=COMMAND]... [--clone URL|PATH --branch NAME [--seed-cache DIR]] [--instance-type T]
+        [--check NAME=COMMAND]... [--clone URL|PATH --branch NAME [--seed-cache DIR]] [--instance-type T] [--save-cache NAME=DIR]...
   %P list                               the agents, one line each
   %P send ID TEXT...                    a message to the agent (TEXT - reads stdin)
   %P read ID [--since N] [--full] [--json]  the new transcript entries
@@ -51,9 +51,9 @@ proc jcode::cli::parse {argv home} {
     set flags {--port 1 --bind 1 --dir 1 --model 1 --brief 1 --isolation 1 --net 0 --run 1
         --max-turns 1 --max-tokens 1 --max-out 1 --since 1 --full 0 --json 0 --timeout 1 --state 1 --home 1
         --idle-timeout 1 --exec-timeout 1 --mem 1 --write 1 --env 1 --check 1 --clone 1 --branch 1 --seed-cache 1
-        --instance-type 1}
+        --instance-type 1 --save-cache 1}
     # The flags that can come more than once: a list.
-    set many {--write --env --check}
+    set many {--write --env --check --save-cache}
     set rest {}
     for {set i 0} {$i < [llength $argv]} {incr i} {
         set w [lindex $argv $i]
@@ -88,7 +88,7 @@ proc jcode::cli::parse {argv home} {
         if {[dict exists $plan clone] != [dict exists $plan branch]} { error "--clone needs --branch, and --branch needs --clone" }
         if {[dict exists $plan seed-cache] && ![dict exists $plan clone]} { error "--seed-cache needs --clone" }
         if {[dict exists $plan mem]} { dict set plan mem [Size [dict get $plan mem]] }
-        foreach k {env check} {
+        foreach k {env check save-cache} {
             foreach kv [expr {[dict exists $plan $k] ? [dict get $plan $k] : {}}] {
                 if {![regexp {^[^=]+=.} $kv]} { error "--$k needs NAME=VALUE: $kv" }
             }
@@ -242,7 +242,7 @@ proc jcode::cli::run {plan {stdin ""}} {
             if {[dict exists $plan write]} {
                 lappend body write [jcode::u::jl [lmap p [dict get $plan write] { jcode::u::js [file normalize $p] }]]
             }
-            foreach {k key} {env env check checks} {
+            foreach {k key} {env env check checks save-cache save} {
                 if {[dict exists $plan $k]} {
                     set d [Pairs [dict get $plan $k]]
                     lappend body $key [ztcl::json object {*}[concat {*}[lmap {a b} $d { list $a [jcode::u::js $b] }]]]

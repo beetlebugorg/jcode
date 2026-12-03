@@ -38,7 +38,7 @@ test cloud-2 {run-instances: the profile of the role, the subnet and group, IMDS
         terminate t4g.micro Key=jcode,Value=1} { expr {[string first $w $args] >= 0} }] \
         [regexp {shutdown -h \+(9|10)\n} $ud] [string match "*sha256sum -c*" $ud] \
         [regexp -nocase {secret|session_token|AKIA|ASIA|aws_access} $ud] [string match {*get-caller-identity*} $ud]
-} -result {{id i-0abc prefix AROAX:i-0abc} {1 1 1 1 1 1 1 1 1 1} 1 1 0 1}
+} -result {{id i-0abc prefix AROAX:i-0abc type t4g.micro} {1 1 1 1 1 1 1 1 1 1} 1 1 0 1}
 
 set ::cst [tmpdir cstate]
 set ::cw [tmpdir cwork]
@@ -51,7 +51,13 @@ jcode::u::spit $::cfake {[{"text":"writing","tools":[{"name":"write_file","input
  {"tools":[{"name":"ask_coordinator","input":{"question":"Also a --help?"}}]},
  {"text":"done","tools":[{"name":"finish","input":{"report":"hello.sh takes a name"}}]}]}
 set ::cstore [tmpdir cstore]
-jcode::u::spit $::cst/config.json [jcode::u::jo isolation [jcode::u::js none] cloud [jcode::u::jo driver [jcode::u::js fake] store [jcode::u::js $::cstore] poll_ms [jcode::u::jn 300]]]
+# A cache in the store: the worker unpacks it before the agent starts.
+set cz [tmpdir czsrc]
+jcode::u::spit $cz/marker.txt warm
+file mkdir $::cstore/cache
+exec tar czf $::cstore/cache/zc.tgz -C $cz .
+jcode::u::spit $::cst/config.json [jcode::u::jo isolation [jcode::u::js none] cloud [jcode::u::jo driver [jcode::u::js fake] store [jcode::u::js $::cstore] poll_ms [jcode::u::jn 300] \
+    cache [jcode::u::jo zc.tgz [jcode::u::js /opt/zc]]]]
 set ::cbrief [file join [tmpdir cbrief] b.txt]
 jcode::u::spit $::cbrief "Make hello.sh take a name."
 set ::cpid [exec $::ztcl --allow file,channels,exec,socket,clock,event,thread,meter \
@@ -75,7 +81,7 @@ test cloud-3 {a job runs on a fake instance: the question, the answer, the repor
     if {[catch {exec git -C $::cw log --format=%s jcode/a1} log]} { return [list $w1 $s $w2 $r [jcode::u::slurp $::cst.log]] }
     set file [exec git -C $::cw show jcode/a1:hello.sh]
     list $id [string match "a1 asks cloud *Also a --help?" $w1] [string match "a1 running cloud*" $s] [string match "a1 done cloud*" $w2] \
-        [string match "*report: hello.sh takes a name*" $r] [regexp {note: cloud: the commits of the agent are on the branch jcode/a1; the instance ran \d+ min; the instance cost [0-9.]+ USD} $r] \
+        [string match "*note: cloud: the instance fake-*report: hello.sh takes a name*" $r] [regexp {note: cloud: the commits of the agent are on the branch jcode/a1; the agent started \d+ s after the launch \(the worker [0-9.]+ s, the caches [0-9.]+ s\)} $r] \
         $log [string match {*${1:-world}*} $file] [ccli cloud ls]
 } -result {a1 1 1 1 1 1 {jcode a1: Make hello.sh take a name.
 init} 1 {no instance}}
@@ -98,6 +104,23 @@ test cloud-5 {the reaper ends a fake instance after its deadline, and the limit 
     after 300
     list $lim $e [expr {$r eq "terminated: fake-$pid"}] [jcode::cloud::Alive $pid]
 } -result {1 {the cloud has 1 instances, the limit of `max_instances`: wait for one to end, or raise the limit} 1 0}
+
+test cloud-6 {a job unpacks the cache of the config, saves it again with --save-cache, and the daemon copies it to cache/ of the store} -constraints coroutine -body {
+    set f [file join [tmpdir cfake6] f.json]
+    jcode::u::spit $f {[{"text":"warm","tools":[{"name":"run","input":{"command":"true"}}]},
+     {"text":"done","tools":[{"name":"finish","input":{"report":"ok"}}]}]}
+    file delete $::cstore/cache/zc.tgz
+    exec tar czf $::cstore/cache/zc.tgz -C [tmpdir czsrc2] .
+    set id [ccli start --dir $::cw --model fake:$f --brief $::cbrief --isolation cloud --run all --save-cache zc.tgz=/opt/zc]
+    set w [ccli wait $id --timeout 40]
+    after 1500
+    set r [ccli read $id]
+    list $id [string match "a2 done cloud*" $w] [string match "*saved the cache zc.tgz*" $r] [file exists $::cstore/cache/zc.tgz]
+} -result {a2 1 1 1}
+
+test cloud-7 {a bad cache name or folder is refused} -body {
+    list [catch {jcode::cloud::CheckCache ../x.tgz /opt} a] $a [catch {jcode::cloud::CheckCache x.tgz opt} b] $b
+} -result {1 {a bad cache name "../x.tgz": use NAME.tgz} 1 {a bad cache folder "opt": use a full path}}
 
 catch {exec kill $::cpid}
 set jcode::cloud::conf ""

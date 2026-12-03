@@ -34,7 +34,8 @@ The level of isolation applies to the commands of the `run` tool ([Isolation](..
 | `--clone URL` | Makes DIR as a git clone of URL (a path or a URL). Needs `--branch`. |
 | `--branch NAME` | The new branch of the clone. |
 | `--seed-cache DIR` | Copies DIR into the clone, such as a build cache. Needs `--clone`. |
-| `--instance-type TYPE` | The EC2 type of the instance at the level `cloud`. The default is `instance_type` of the config. |
+| `--instance-type TYPE` | The EC2 type of the instance at the level `cloud`, or a list of types in quotes: the first with capacity. The default is `instance_type` of the config. |
+| `--save-cache NAME=DIR` | At the level `cloud`: at the end, saves the folder DIR of the instance as the cache NAME (`NAME.tgz`) for the next jobs. Repeat it for each cache. |
 
 ## Examples
 

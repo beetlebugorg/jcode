@@ -17,7 +17,7 @@ An agent at the level `cloud` runs on its own EC2 instance. The daemon of this m
 ## Decisions
 
 - **The model calls run on the instance.** The instance profile allows the calls of Bedrock, so no credential of this machine leaves it, and the instance needs no path back to this machine. The bucket is the only channel: no inbound port, no SSH, no SSM.
-- **jcode never uses the rights of the user.** Each call of the driver runs `aws --profile jcode-caller`. That profile of `~/.aws/config` assumes the role `jcode-caller` (`role_arn`, `source_profile` or `credential_source`, `duration_seconds = 43200`). jcode refuses a profile with no `role_arn`. The aws program assumes the role and caches its session; jcode sees no credential.
+- **jcode never uses the rights of the user.** Each call of the driver runs `aws --profile jcode-caller`. That profile of `~/.aws/config` assumes the role `jcode-caller` (`role_arn`, `source_profile` or `credential_source`, and `duration_seconds = 3600`). jcode refuses a profile with no `role_arn`. The aws program assumes the role, caches the session, and assumes the role again when the session expires; jcode sees no credential. A source profile from a login session makes a role chain, and AWS limits a role chain to 1 h. So a session lasts 1 h, and a job of more hours works through the next assumption. The worker uses the credentials of its instance profile, which EC2 renews.
 - **No credential in the user data.** The instance gets short-lived credentials from its profile through IMDSv2.
 - **A job reaches only its own keys.** The worker policy uses `${aws:userid}` in the resource, so an instance reads `jobs/ITS-PREFIX/in/*` and writes `jobs/ITS-PREFIX/out/*`, and nothing else of the bucket.
 - **A model allow list.** The worker policy names the model and inference profile ARNs that jobs may call, not `*`.
@@ -33,11 +33,13 @@ The ids of the account, the bucket, the subnet, and the group go only in the con
 |---|---|---|
 | `driver` | `aws` | `aws` or `fake`. |
 | `bucket` | none | The bucket of the jobs. |
-| `subnet`, `security_group` | none | A public subnet of the VPC of jcode, and the group `jcode-worker`. |
+| `subnet`, `security_group` | none | The public subnets of the VPC of jcode (a list: after a capacity error of a zone, the launch tries the next one), and the group `jcode-worker`. |
 | `worker_role_id` | none | The role id (`AROA...`) of `jcode-worker`: the first part of the prefix of a job. |
 | `profile` | `jcode-caller` | The profile of `~/.aws/config` that assumes the role `jcode-caller`. |
 | `region` | `us-east-1` | |
-| `instance_type` | `c7g.2xlarge` | The type of a job. The smoke test uses `t4g.micro`. |
+| `instance_type` | `c7g.2xlarge` | The type of a job, or a list of types. The launch takes the first type, and the first zone, with Spot capacity. The smoke test uses `t4g.micro t4g.small t4g.medium`. |
+| `cache` | none | A dict NAME DIR: a cache below `cache/NAME` of the bucket (a `.tgz`) that the worker unpacks into DIR before the agent starts, such as the Zig cache. A cache that is not in the bucket yet is skipped. |
+| `path` | none | Folders to put first in the PATH of the agent on the instance, such as the folder of a Zig of the cache. |
 | `max_instances` | 8 | A start past it is refused. |
 | `day_usd` | 20 | The USD of instances today (UTC), with a running instance counted to its time limit. A start past it is refused. |
 | `limit_s` | 7200 | The hard time limit of an instance, at most 39600. |
@@ -45,11 +47,15 @@ The ids of the account, the bucket, the subnet, and the group go only in the con
 | `ztcl_version`, `ztcl_sha256` | `1.0.0-beta.8`, none | The ztcl release of the worker, and the SHA-256 of its arm64 Linux file. |
 | `store` | none | The folder of the fake driver. |
 
+## The warm cache
+
+A job with `--save-cache NAME=DIR` packs DIR at its end into `out/save/NAME` of its prefix, and the daemon copies it to `cache/NAME`. The next job unpacks each cache of `cache` in the config. The daemon copies a cache into the prefix of the job (`in/cache/NAME`), so the worker reads only its own keys. The last note of a job gives the seconds from the launch to the start of the agent, and the seconds of the caches: compare a job with no cache and a job with one.
+
 ## The AWS resources
 
 The owner creates them; jcode creates no IAM resource and no bucket. ACCOUNT is the account id.
 
-- The bucket `jcode-jobs-ACCOUNT-us-east-1`: block all public access, SSE-S3, a lifecycle rule that deletes `jobs/` after 1 day.
+- The bucket `jcode-jobs-ACCOUNT-us-east-1`: block all public access, SSE-S3, a lifecycle rule that deletes `jobs/` after 1 day. `cache/` has no lifecycle rule.
 - A VPC of jcode with public subnets, and the security group `jcode-worker`: no inbound rule; outbound TCP 443 only. Package mirrors must be HTTPS.
 - The tags of each instance and volume: `jcode=1` and `jcode:deadline=UNIXTIME`.
 
@@ -66,11 +72,11 @@ The role `jcode-worker` (trust: `ec2.amazonaws.com`), with the instance profile 
 
 MODEL and PROFILE are the allow list: one line for each model that jobs may call. The worker has no `s3:ListBucket`, so a key that does not exist gives 403, not 404: the worker reads only keys that the daemon put first.
 
-The role `jcode-caller` (trust: the IAM user of this machine; maximum session 12 h) has this policy. jcode assumes it for each call:
+The role `jcode-caller` (trust: the IAM user of this machine) has this policy. jcode assumes it for each call:
 
 ```json
 {"Version": "2012-10-17", "Statement": [
-  {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], "Resource": "arn:aws:s3:::jcode-jobs-ACCOUNT-us-east-1/jobs/*"},
+  {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], "Resource": ["arn:aws:s3:::jcode-jobs-ACCOUNT-us-east-1/jobs/*", "arn:aws:s3:::jcode-jobs-ACCOUNT-us-east-1/cache/*"]},
   {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::jcode-jobs-ACCOUNT-us-east-1"},
   {"Effect": "Allow", "Action": "ec2:RunInstances",
    "Resource": ["arn:aws:ec2:us-east-1::image/*", "arn:aws:ec2:us-east-1:ACCOUNT:subnet/*", "arn:aws:ec2:us-east-1:ACCOUNT:security-group/*",

@@ -44,7 +44,7 @@ namespace eval jcode::agent {
         max_out int in int out int cache_read int cache_write int created int updated int seq int
         nudges int model_ms int tool_ms int idle_ms int paused int idle_timeout int exec_timeout int mem string
         write string env string checks string base string
-        job string instance string instance_type string launched int deadline int instance_usd string interrupts int}}
+        job string instance string instance_type string launched int deadline int instance_usd string interrupts int saves string rseq int}}
     variable resumable {asks done stalled failed}
     # The retries of a model call that failed in a way that can pass
     # (throttling, a server error, the network), with a wait of
@@ -85,7 +85,7 @@ proc jcode::agent::init {stateRoot} {
         }
         set A($id) [dict merge {cache_read 0 cache_write 0 report "" updated 0 nudges 0 model_ms 0 tool_ms 0 idle_ms 0 paused 0
             idle_timeout 300 exec_timeout 1800 mem "" write {} env {} checks {} base ""
-            job "" instance "" instance_type "" launched 0 deadline 0 instance_usd "" interrupts 0} $m]
+            job "" instance "" instance_type "" launched 0 deadline 0 instance_usd "" interrupts 0 saves {} rseq 0} $m]
         # The states of version 0.
         switch [dict get $A($id) state] {
             waiting { dict set A($id) state [expr {[dict get $A($id) question] ne "" ? "asks" : "stalled"}] }
@@ -152,11 +152,12 @@ proc jcode::agent::SaveMessages {id} {
 }
 
 # Adds one entry to the transcript.
-proc jcode::agent::Log {id kind text} {
+proc jcode::agent::Log {id kind text {t ""}} {
     variable A
     dict incr A($id) seq
     set n [dict get $A($id) seq]
-    set line [jcode::u::jo n [jcode::u::jn $n] t [jcode::u::jn [jcode::u::now]] kind [jcode::u::js $kind] text [jcode::u::js $text]]
+    if {$t eq ""} { set t [jcode::u::now] }
+    set line [jcode::u::jo n [jcode::u::jn $n] t [jcode::u::jn $t] kind [jcode::u::js $kind] text [jcode::u::js $text]]
     jcode::u::appendLine [file join [Dir $id] transcript.jsonl] $line
     Notify $id
 }
@@ -231,7 +232,7 @@ proc jcode::agent::start {opts} {
         max_turns [dict get $o max_turns] tokens 0 max_tokens [dict get $o max_tokens] \
         max_out [dict get $o max_out] in 0 out 0 cache_read 0 cache_write 0 created [jcode::u::now] \
         updated [jcode::u::now] seq 0 nudges 0 model_ms 0 tool_ms 0 idle_ms 0 paused 0 \
-        job "" instance "" instance_type "" launched 0 deadline 0 instance_usd "" interrupts 0]
+        job "" instance "" instance_type "" launched 0 deadline 0 instance_usd "" interrupts 0 saves {} rseq 0]
     foreach k {idle_timeout exec_timeout mem write env checks base} { dict set A($id) $k [dict get $o $k] }
     set M($id) {}
     set Iso($id) $iso
@@ -263,7 +264,8 @@ proc jcode::agent::StartCloud {o dir} {
         updated [jcode::u::now] seq 0 nudges 0 model_ms 0 tool_ms 0 idle_ms 0 paused 0 \
         idle_timeout [dict get $o idle_timeout] exec_timeout [dict get $o exec_timeout] mem "" write {} env {} checks {} \
         base [dict get $c base] job [dict get $c job] instance [dict get $c instance] instance_type [dict get $c instance_type] \
-        launched [dict get $c launched] deadline [dict get $c deadline] instance_usd "" interrupts 0]
+        launched [dict get $c launched] deadline [dict get $c deadline] instance_usd "" interrupts 0 \
+        saves [expr {[dict exists $o save] ? [dict keys [dict get $o save]] : {}}] rseq 0]
     set M($id) {}
     jcode::u::spit [file join [Dir $id] brief.txt] [dict get $o brief] 0o600
     SaveMeta $id
@@ -271,6 +273,23 @@ proc jcode::agent::StartCloud {o dir} {
     Log $id note "cloud: the instance [dict get $c instance] ([dict get $c instance_type]) runs the job; time limit [expr {([dict get $c deadline] - [dict get $c launched]) / 60}] min"
     jcode::cloud::watch $id
     return $id
+}
+
+# The entries of the transcript of the worker of a cloud agent: each one
+# after the last that the daemon copied, with its time, and a number of
+# the local transcript.
+proc jcode::agent::mirror {id entries} {
+    variable A
+    foreach e $entries {
+        if {[dict get $e n] <= [dict get $A($id) rseq]} continue
+        if {[dict get $e kind] eq "brief"} {
+            dict set A($id) rseq [dict get $e n]
+            continue
+        }
+        Log $id [dict get $e kind] [dict get $e text] [dict get $e t]
+        dict set A($id) rseq [dict get $e n]
+    }
+    SaveMeta $id
 }
 
 # The meta R of the worker of a cloud agent: its state and its counts.
@@ -288,7 +307,7 @@ proc jcode::agent::remote {id r} {
             dict unset r question
         }
     }
-    foreach k {state reason question report turns tokens in out cache_read cache_write model_ms tool_ms idle_ms paused seq nudges} {
+    foreach k {state reason question report turns tokens in out cache_read cache_write model_ms tool_ms idle_ms paused nudges} {
         if {[dict exists $r $k]} { dict set A($id) $k [dict get $r $k] }
     }
     dict set A($id) updated [jcode::u::now]
@@ -330,7 +349,7 @@ proc jcode::agent::send {id text {from cli}} {
         # next state.
         variable resumable
         variable Hold
-        set Hold($id) [dict get $A($id) seq]
+        set Hold($id) [dict get $A($id) rseq]
         if {$st in $resumable} { SetState $id running }
         return
     }

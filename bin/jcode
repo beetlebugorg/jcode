@@ -37,7 +37,7 @@ run() {
 chat=0
 case "${1:-}" in
     "" | -c | --continue | ls) chat=1 ;;
-    serve | start | list | send | read | wait | stop | tui | help | tail | ask | interrupt | cost | diff | config | ping | -*) ;;
+    serve | start | list | send | read | wait | stop | tui | help | tail | ask | interrupt | cost | diff | cloud | worker | config | ping | -*) ;;
     *) chat=1 ;;
 esac
 # The count of process threads (one for each agent with a command to
