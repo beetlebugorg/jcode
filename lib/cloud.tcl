@@ -425,7 +425,7 @@ proc jcode::cloud::copy {store from to} {
         file copy -force [file join $root $from] [file join $root $to]
         return
     }
-    Run [list {*}[S3] s3 cp --only-show-errors $store/$from $store/$to]
+    Run [list {*}[S3] s3 cp --only-show-errors --copy-props none $store/$from $store/$to]
 }
 
 # Starts the instance of the agent ID with the options O, and puts the
