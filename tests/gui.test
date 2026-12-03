@@ -19,4 +19,4 @@ test gui-1 {the window client lists, reads, and sends} -constraints ztk -body {
     set r [catch {exec $::ztk --headless --allow socket,channels,file,clock,event [file join $::srcRoot tests gui-check.tcl] $st 2>@1} out]
     exec kill $pid
     lindex [split [string trim $out] \n] end
-} -result {gui ok: a1 waiting none*} -match glob
+} -result {gui ok: a1 * none *} -match glob

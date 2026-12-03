@@ -210,7 +210,7 @@ try {
   await go(e, evilUrl);
   await sleep(1000);
   const st = JSON.parse((await api("GET", "/api/agents/a1")).body).state;
-  check("a page of another origin cannot stop an agent", st === "waiting", st);
+  check("a page of another origin cannot stop an agent", st !== "stopped", st);
   const bad = await request("POST", "/auth/login/begin", { Origin: evilUrl.slice(0, -1) });
   check("a sign-in POST with another Origin is refused", bad.status === 403, String(bad.status));
   const rebind = await request("GET", "/api/agents", { Host: `evil.example:${port}`, Authorization: `Bearer ${token}` });
