@@ -60,7 +60,7 @@ test provider-3 {the credentials of aws configure export-credentials stay in mem
     list [dict get $c ok] [dict get $c creds id] [dict get $c creds token] [expr {[dict get $c creds expires] > [clock seconds]}]
 } -result {1 AKID TOK 1}
 
-test provider-4 {the HTTPS transport looks up the name, and a refused connection is an error, not a fault} -body {
+test provider-4 {the HTTPS transport looks up the name, and a refused connection is an error, not a fault} -constraints getent -body {
     set r [inCo [list harness::sigv4::https localhost /x {} {}]]
     list [dict get $r status] [string match "the connection to localhost:*" [dict get $r error]]
 } -result {0 1}

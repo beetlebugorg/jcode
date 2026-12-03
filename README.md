@@ -72,7 +72,7 @@ The level applies to the `run` tool. The model calls run in the daemon.
 | Level | What it protects against |
 |---|---|
 | `none` | Nothing. The command runs with `exec` and has the full power of the user. It can read and change each file of the user and reach the network. |
-| `process` | A command can change only the work folder and the paths of `--write`, has no network unless `--net`, and has the memory limit of `--mem` (`mem` of `config.json`; at most `THREAD_MEM` of `bin/run`, 16 GiB by default) and the process limits of the cgroup. It can still read the files of the user. With ztcl 1.0.0-beta.7, it can also reach a service of the user session over a UNIX socket, and it has no loopback interface; later builds close the first and give a private loopback. An agent holds a process thread only while it runs: `bin/run` asks for 64 with `--threads-process` when the runner has the flag, and beta.7 has a fixed limit of 8. |
+| `process` | A command can change only the work folder and the paths of `--write`, has no network unless `--net`, and has the memory limit of `--mem` (`mem` of `config.json`; at most `THREAD_MEM` of `bin/run`, 16 GiB by default) and the process limits of the cgroup. It can still read the files of the user. With ztcl 1.0.0-beta.7, a program can still look up names with the network off (beetlebugorg/ztcl#1328), and it has no loopback interface (beetlebugorg/ztcl#1333). An agent holds a process thread only while it runs: `bin/run` asks for 64 with `--threads-process` when the runner has the flag, and beta.7 has a fixed limit of 8. |
 | `vm` | A command runs in a new Linux guest of `ztcl::vm` for each call, with the work folder at `/mnt/share` and a network only with `--net`. It needs KVM and the guest image `ztcl-guest`. |
 
 The default level is `process` (`isolation` in `config.json`). A level that the host cannot give makes `start` fail with the reason. The daemon never falls back to a weaker level.
@@ -85,6 +85,7 @@ The default level is `process` (`isolation` in `config.json`). A level that the 
 - The command line reads the token file (`token`, mode 0600) of the state folder. A request with the token and an Origin header is refused.
 - The web page needs a passkey. The first passkey needs the one-time code that `serve` prints. The session cookie is HttpOnly and SameSite=Strict. Each POST of a session needs the Origin of the daemon and the CSRF token of the session.
 - The sign-in needs the command `ztcl::crypto verify` (ztcl pull request "Add ztcl::crypto"). A ztcl without it refuses each sign-in, and the page says why.
+- The server keeps at most 64 connections open, with caps on the head (16 KiB), the body (1 MiB), and the time (30 s). The file tools read no file larger than 16 MiB.
 - Text from an agent is data. The command line prints it with each control character replaced, and no code path runs it as a command.
 
 ## Tests
@@ -113,3 +114,7 @@ The test of the window client runs when `ztk` is on the `PATH` or in `ZTK`.
 | `web/` | The web page. |
 | `tests/` | The tests and their runner. |
 | `docs/dev/design.md` | The design and what is not done. |
+
+## License
+
+MIT. See [LICENSE](LICENSE).

@@ -1,0 +1,43 @@
+# The checks of each push and each pull request: the tests with the fake
+# provider on Linux and macOS, with the released ztcl 1.0.0-beta.7.
+# The tests use no network, no AWS account, and no secret.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+env:
+  ZTCL_VERSION: "1.0.0-beta.7"
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-linux-musl
+          - os: macos-latest
+            target: aarch64-macos
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Install ztcl
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="ztcl-${ZTCL_VERSION}-${{ matrix.target }}"
+          gh release download "v${ZTCL_VERSION}" -R beetlebugorg/ztcl -p "$name.tar.gz" -p SHA256SUMS -D "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          grep " $name.tar.gz\$" SHA256SUMS | shasum -a 256 -c -
+          tar xzf "$name.tar.gz"
+          echo "ZTCL=$RUNNER_TEMP/$name/ztcl" >> "$GITHUB_ENV"
+      - name: Tests
+        run: |
+          "$ZTCL" --version
+          TMPDIR="$RUNNER_TEMP" tools/test.sh

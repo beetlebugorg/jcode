@@ -30,9 +30,13 @@
 
 namespace eval harness::sigv4 {
     variable creds {}
+    # The name lookup goes through getent (see https): with no getent
+    # (macOS), the aws program stays the transport.
+    variable getent ""
+    foreach p {/usr/bin/getent /bin/getent} { if {$getent eq "" && [file executable $p]} { set getent $p } }
     variable ok [expr {![catch {package require ztcl::crypto}]
         && [llength [info commands ::ztcl::crypto::hmac]]
-        && ![catch {package require ztcl::tls}]}]
+        && ![catch {package require ztcl::tls}] && $getent ne ""}]
 }
 
 proc harness::sigv4::Hex {bytes} { binary encode hex $bytes }
@@ -174,7 +178,7 @@ proc harness::sigv4::Unchunk {data} {
 # status and body (text), or status 0 and error. It never throws.
 proc harness::sigv4::https {host path headers body} {
     set bytes [encoding convertto utf-8 $body]
-    set r [harness::isolate::program [list getent ahostsv4 $host < /dev/null 2>@1] 30]
+    set r [harness::isolate::program [list $::harness::sigv4::getent ahostsv4 $host < /dev/null 2>@1] 30]
     set ip [lindex [dict get $r output] 0]
     if {[dict get $r code] != 0 || ![regexp {^\d+\.\d+\.\d+\.\d+$} $ip]} {
         return [dict create status 0 error "no address for $host"]

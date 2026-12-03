@@ -13,7 +13,7 @@ proc fake {steps} {
 proc state {id} { dict get [harness::agent::meta $id] state }
 proc kinds {id} { lmap e [harness::agent::read $id 0] { dict get $e kind } }
 
-set ::have(process) [expr {[harness::isolate::check process] eq ""}]
+set ::have(process) [expr {$::have(linux) && [harness::isolate::check process] eq ""}]
 set st [tmpdir state]
 harness::agent::init $st
 set w [tmpdir work]
@@ -140,7 +140,7 @@ test agent-12 {replies with no tool call in a row make the state stalled, and a 
     list $s1 [state $id] [dict get [harness::agent::meta $id] nudges]
 } -result {{stalled {no tool call in 4 replies in a row: send a text to go on}} done 0}
 
-test agent-13 {an interrupt stops the running command, and the agent goes on} -body {
+test agent-13 {an interrupt stops the running command, and the agent goes on} -constraints setsid -body {
     set m [fake {[{"tools":[{"name":"run","input":{"command":"echo started; sleep 30"}}]}]}]
     set id [harness::agent::start [dict create model $m dir $w brief go run all]]
     waitFor {expr {[lindex [kinds $id] end] eq "tool"}}
@@ -153,7 +153,7 @@ test agent-13 {an interrupt stops the running command, and the agent goes on} -b
 started
 stopped by the coordinator} 0}
 
-test agent-14 {the idle timeout of the start ends a command with no output} -body {
+test agent-14 {the idle timeout of the start ends a command with no output} -constraints setsid -body {
     set m [fake {[{"tools":[{"name":"run","input":{"command":"sleep 20"}}]}]}]
     set id [harness::agent::start [dict create model $m dir $w brief go run all idle_timeout 1]]
     waitFor {expr {[state $id] ne "running"}} 10000

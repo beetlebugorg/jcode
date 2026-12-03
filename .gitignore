@@ -1,1 +1,6 @@
+# Files of a test run, logs, and build output.
 *.tmp*
+*.log
+.zig-cache/
+zig-out/
+node_modules/

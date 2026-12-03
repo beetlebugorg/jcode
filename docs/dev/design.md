@@ -58,10 +58,10 @@ Measured with ztcl 1.0.0-beta.7 (Debug, x86-64 Linux) and ztk 1.0.0-beta.8 on 20
 - `ztcl::tls socket` gives a channel with no non-blocking mode. The wait for the first byte of a reply yields, and the read of the rest blocks the daemon.
 - `ztcl::meter verify` checks only a meter record. ztcl has no command that checks an Ed25519 or ECDSA signature of other bytes. Pull request beetlebugorg/ztcl#1319 (issue #1318) adds `ztcl::crypto verify`, `sign`, and `pubkey`. With a ztcl that has it, the sign-in works; with no such ztcl, each sign-in fails.
 - `file normalize` does not follow a symbolic link in the middle of a path. `lib/paths.tcl` walks each path itself.
-- A `catch` that spans a `yield` crashes the Debug runner (an assertion in `runCaughtBody`) when the coroutine resumes from the event loop. The code has no catch around a yield. The agent loop has no catch; `bgerror` ends an agent whose loop failed.
+- A `catch` that spans a `yield` crashes the Debug runner (an assertion in `runCaughtBody`) when the coroutine resumes from the event loop (beetlebugorg/ztcl#1321). The code has no catch around a yield. The agent loop has no catch; `bgerror` ends an agent whose loop failed.
 - `expr rand()` has a fixed seed. Secrets come from `/dev/urandom`.
-- `thread::create -isolation process -files host -caps {exec channels file} -write [list DIR]` works on this host (Landlock, user namespaces, cgroup v2 with cpu, memory, pids). A write outside DIR fails with "Permission denied". A TCP connection fails with no `socket` capability, and UDP gets "Network is unreachable" (a new network namespace with only `lo`). A DNS lookup by a program still works: the `resolve` module of glibc asks systemd-resolved over its UNIX socket `/run/systemd/resolve/io.systemd.Resolve`, and a program of `exec` gets no seccomp filter and a Landlock domain that does not handle `LANDLOCK_ACCESS_FS_RESOLVE_UNIX` (ABI 9). The session bus `/run/user/UID/bus` is open in the same way. The fix is in ztcl: beetlebugorg/ztcl#1329 handles that right with no `socket`. A program that allocates 700 MB under `--thread-mem 268435456` ends with the code 137.
-- The level `vm` runs with the signed image `vm-image-v1` (x86-64, kernel 7.3.6, busybox). A call starts a guest in about 450 ms. The first share mounts only at `/mnt/share`: another folder gives "mount failed" (errno 2 or 16). The guest has busybox and no other program, so the shell gets a function for each applet. With no `-net`, DNS and TCP fail ("Network is unreachable"). A guest of `-memory 128` keeps a write of 300 MB to its `/tmp` under 128 MB. The root is read-only. The close of the channel of `exec -isolation vm` does not end the guest: `lib/isolate.tcl` makes the guest with `ztcl::vm create` and deletes it at the end of the call or at a stop.
+- `thread::create -isolation process -files host -caps {exec channels file} -write [list DIR]` works on this host (Landlock, user namespaces, cgroup v2 with cpu, memory, pids). A write outside DIR fails with "Permission denied". A TCP connection fails with no `socket` capability, and UDP gets "Network is unreachable" (a new network namespace with only `lo`). A program of `exec` can still look up names with the network off (beetlebugorg/ztcl#1328); beetlebugorg/ztcl#1329 closes it. A program that allocates 700 MB under `--thread-mem 268435456` ends with the code 137.
+- The level `vm` runs with the signed image `vm-image-v1` (x86-64, kernel 7.3.6, busybox). A call starts a guest in about 450 ms. The first share mounts only at `/mnt/share`: another folder gives "mount failed" (errno 2 or 16). The guest has busybox and no other program, so the shell gets a function for each applet. With no `-net`, DNS and TCP fail ("Network is unreachable"). A guest of `-memory 128` keeps a write of 300 MB to its `/tmp` under 128 MB. The root is read-only. The close of the channel of `exec -isolation vm` does not end the guest (beetlebugorg/ztcl#1330): `lib/isolate.tcl` makes the guest with `ztcl::vm create` and deletes it at the end of the call or at a stop.
 - ztcl has a TLS client and no TLS server, so the daemon serves HTTP on 127.0.0.1 only. A passkey needs a secure context: `http://localhost` is one, and another host needs HTTPS.
 
 ## Isolation
@@ -89,10 +89,9 @@ The RP id is `localhost` and the origin is `http://localhost:PORT`. The checks a
 ## Decisions for the owner
 
 1. Merge ztcl#1319 and #1327. The sign-in and SigV4 wait for them.
-2. Merge ztcl#1329, which closes the DNS path of `process`.
+2. Merge ztcl#1329 (issue #1328).
 3. A DNS client in `sys.resolve` of ztcl would remove `getent` and `--net any`.
 4. The default level is `process`. Keep it, or choose `none` for speed.
-5. A name for the project.
 
 ## Threat model of the web port
 
@@ -121,7 +120,17 @@ The output of an agent in the page:
 - The page shows no link and no image of an agent, so agent text cannot make the browser fetch a URL.
 - The CLI and the TUI change each control character of agent text to a space, so agent text cannot send escape sequences to a terminal.
 
-What the model found: no gap in the page. Two gaps of the host: the DNS path of `process` (above) and the use of `--net any` for SigV4.
+What the model found: no gap in the page. Two gaps of the host: ztcl#1328 (above) and the use of `--net any` for SigV4.
+
+The review before the first public version fixed these, each with a test:
+
+- A byte that is not UTF-8 in the body or the query ended the read of the request with an error, and the connection stayed open until its timer. Now it becomes U+FFFD (web-7).
+- The count of open connections had no cap. Now the server closes each one past 64 (web-8).
+- `/auth/register/begin` and `/auth/logout` of a session checked the Origin but not the CSRF token. Now they check both (web-9).
+- `read_file` and `edit_file` read a file of each size into the memory of the daemon, so a sparse file of the agent could end the daemon. Now they refuse a file larger than 16 MiB (tools-9).
+- A stop killed the process group of each process with the marker of the command in its arguments. A process in the group of the daemon with that marker made the stop end the daemon. Now a stop never kills the group of the daemon (isolate-17).
+
+Not checked: the time of a `search` with a hostile regular expression (it runs in the event loop of the daemon), the CBOR and COSE parser against fuzzed input, the window client, and a race of a link change between the check of a path and its open (`lib/paths.tcl` states it).
 
 ## Planned: remote hosts
 
@@ -143,4 +152,4 @@ Requirements:
 - A cap on the count of hosts at one time and on the run time of each host, in `config.json`. A start past a cap fails with the reason.
 - The result names the exact commit hash and the tree hash that ran.
 - A prepared image with the tools and a warm build cache (the Zig cache of the main branch), so a job does not build from nothing.
-- The first user is the gate of ztcl in lanes (`coord-tools/gate-lanes.sh`): a quick phase, then the slow checks in lanes. A host for each lane runs a part of the checks of one commit, and the daemon joins the result lines in the form of `gate.tcl`.
+- The first user is the gate of ztcl in lanes: a quick phase, then the slow checks in lanes. A host for each lane runs a part of the checks of one commit, and the daemon joins the result lines in the form of `gate.tcl`.
