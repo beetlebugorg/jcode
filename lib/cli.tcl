@@ -265,6 +265,13 @@ proc harness::cli::run {plan {stdin ""}} {
             set out [exec git -C $d diff --stat $base 2>@1]
             append out \n[exec git -C $d status --short 2>@1]
             append out \n[exec git -C $d diff $base 2>@1]
+            # A new file that is not in the index: its full text.
+            foreach f [split [exec git -C $d ls-files --others --exclude-standard -z] \0] {
+                if {$f eq ""} continue
+                catch {exec git -C $d diff --no-index -- /dev/null $f 2>@1} t
+                regsub {\n?child process exited abnormally$} $t "" t
+                append out \n[string trimright $t \n]
+            }
             return [string trim $out]
         }
         tail {

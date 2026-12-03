@@ -112,4 +112,19 @@ test daemon-9 {an agent id with other characters is refused by the API} -body {
     raw GET /api/agents/..%2ftoken/read [list Authorization "Bearer $token"]
 } -result 404
 
+test daemon-10 {diff shows a changed file and the full text of a new file} -body {
+    set g [tmpdir dgit]
+    exec git -C $g init -q
+    harness::u::spit $g/a.txt "one\n"
+    exec git -C $g add a.txt
+    exec git -C $g -c user.name=t -c user.email=t@example.com commit -qm init
+    set f [file join $g f.json]
+    harness::u::spit $f {[{"tools":[{"name":"edit_file","input":{"path":"a.txt","old":"one","new":"two"}},{"name":"write_file","input":{"path":"new.txt","content":"fresh\n"}}]}]}
+    harness::u::spit $g/.git/info/exclude "f.json\n"
+    set id [cli start --dir $g --model fake:$f --brief $brief --isolation none]
+    cli wait $id --timeout 20
+    set d [cli diff $id]
+    list [string match "*-one*+two*" $d] [string match "*new file mode*+fresh*" $d] [string match "*abnormally*" $d]
+} -result {1 1 0}
+
 catch {exec kill $::dpid}
