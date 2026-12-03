@@ -136,7 +136,7 @@ proc harness::sigv4::creds {home} {
         set creds $c
         return [dict create ok 1 creds $c]
     }
-    set r [harness::isolate::Pipe [list aws configure export-credentials --format process < /dev/null 2>@1]]
+    set r [harness::isolate::program [list $::harness::provider::aws configure export-credentials --format process < /dev/null 2>@1] 60]
     if {[dict get $r code] != 0} {
         return [dict create ok 0 error "aws configure export-credentials failed (exit [dict get $r code])"]
     }
@@ -174,7 +174,7 @@ proc harness::sigv4::Unchunk {data} {
 # status and body (text), or status 0 and error. It never throws.
 proc harness::sigv4::https {host path headers body} {
     set bytes [encoding convertto utf-8 $body]
-    set r [harness::isolate::Pipe [list getent ahostsv4 $host < /dev/null 2>@1]]
+    set r [harness::isolate::program [list getent ahostsv4 $host < /dev/null 2>@1] 30]
     set ip [lindex [dict get $r output] 0]
     if {[dict get $r code] != 0 || ![regexp {^\d+\.\d+\.\d+\.\d+$} $ip]} {
         return [dict create status 0 error "no address for $host"]

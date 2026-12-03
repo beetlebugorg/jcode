@@ -42,7 +42,7 @@ namespace eval harness::agent {
     variable metaSchema {object {id string model string dir string level string net bool run string
         state string reason string question string report string turns int max_turns int tokens int max_tokens int
         max_out int in int out int cache_read int cache_write int created int updated int seq int
-        nudges int model_ms int tool_ms int idle_timeout int exec_timeout int mem string
+        nudges int model_ms int tool_ms int idle_ms int paused int idle_timeout int exec_timeout int mem string
         write string env string checks string base string}}
     variable resumable {asks done stalled failed}
     # The retries of a model call that failed in a way that can pass
@@ -80,7 +80,7 @@ proc harness::agent::init {stateRoot} {
             puts stderr "skip the agent $id: $e"
             continue
         }
-        set A($id) [dict merge {cache_read 0 cache_write 0 report "" updated 0 nudges 0 model_ms 0 tool_ms 0
+        set A($id) [dict merge {cache_read 0 cache_write 0 report "" updated 0 nudges 0 model_ms 0 tool_ms 0 idle_ms 0 paused 0
             idle_timeout 300 exec_timeout 1800 mem "" write {} env {} checks {} base ""} $m]
         # The states of version 0.
         switch [dict get $A($id) state] {
@@ -100,10 +100,16 @@ proc harness::agent::init {stateRoot} {
 proc harness::agent::Resume {id} {
     variable A
     if {[catch {Reopen $id} e]} {
-        Finish $id failed "the isolation level is absent: $e"
+        Finish $id failed "the resume after a restart failed: [harness::u::line $e 200]"
         return
     }
-    coroutine [Co $id] harness::agent::Loop $id "" restart
+    # The loop runs to its first wait in this call: an error before it
+    # (such as a state of an older version) ends the agent with the
+    # reason, and makes no background error. The catch is outside the
+    # coroutine, so it spans no yield of the loop.
+    if {[catch {coroutine [Co $id] harness::agent::Loop $id "" restart} e]} {
+        Finish $id failed "the resume after a restart failed: [harness::u::line $e 200]"
+    }
 }
 
 proc harness::agent::exists {id} {
@@ -214,7 +220,7 @@ proc harness::agent::start {opts} {
         net [string is true [dict get $o net]] run [dict get $o run] state running reason "" question "" report "" turns 0 \
         max_turns [dict get $o max_turns] tokens 0 max_tokens [dict get $o max_tokens] \
         max_out [dict get $o max_out] in 0 out 0 cache_read 0 cache_write 0 created [harness::u::now] \
-        updated [harness::u::now] seq 0 nudges 0 model_ms 0 tool_ms 0]
+        updated [harness::u::now] seq 0 nudges 0 model_ms 0 tool_ms 0 idle_ms 0 paused 0]
     foreach k {idle_timeout exec_timeout mem write env checks base} { dict set A($id) $k [dict get $o $k] }
     set M($id) {}
     set Iso($id) $iso
@@ -368,6 +374,15 @@ proc harness::agent::Finish {id state reason} {
 
 proc harness::agent::SetState {id state {reason ""} {question ""}} {
     variable A
+    # The idle time: from a stop of the loop (a question, a report, a
+    # failure) to the next run.
+    set now [harness::u::now]
+    if {$state ne "running" && [dict get $A($id) paused] == 0} {
+        dict set A($id) paused $now
+    } elseif {$state eq "running" && [dict get $A($id) paused] > 0} {
+        dict incr A($id) idle_ms [expr {$now - [dict get $A($id) paused]}]
+        dict set A($id) paused 0
+    }
     # An agent that is not running holds no process thread: the count of
     # process threads of the daemon has a limit.
     if {$state ne "running"} { CloseIso $id }
@@ -486,7 +501,7 @@ proc harness::agent::Reap {msg} {
 }
 
 proc ::bgerror {msg} {
-    puts stderr "background error: $msg\n$::errorInfo"
+    puts stderr "background error: [harness::u::line $msg 300]"
     catch {harness::agent::Reap $msg}
 }
 
@@ -611,6 +626,7 @@ proc harness::agent::Run {id input {why ""}} {
                     set t [harness::tools::call [dict get $A($id) dir] $Iso($id) $name $in [dict get $A($id) checks]]
                 }
                 dict incr A($id) tool_ms [expr {[clock milliseconds] - $t1}]
+                SaveMeta $id
                 Log $id result "[expr {[dict get $t ok] ? "ok" : "fail"}]: [dict get $t text]"
                 lappend H($id) $useId [Result $useId [dict get $t ok] [dict get $t text]]
             }

@@ -212,7 +212,7 @@ test agent-19 {a work folder that is a git worktree with its git folders outside
 } -result {1 1 0}
 
 test agent-20 {the CLI: sizes, a cut at a word end, and the cost table} -body {
-    set c [dict create model m priced 1 usd 0.0123 calls 3 wall_ms 125000 model_ms 61000 tool_ms 4000 rows [list \
+    set c [dict create model m priced 1 usd 0.0123 calls 3 wall_ms 125000 model_ms 61000 tool_ms 4000 idle_ms 30000 rows [list \
         {kind in tokens 1000 usd 0.0011} {kind out tokens 100 usd 0.0003} {kind cache_read tokens 0 usd 0} {kind cache_write tokens 0 usd 0}]]
     list [harness::cli::Size 2G] [harness::cli::Size 512M] [harness::cli::Cut "alpha beta gamma delta" 14] [harness::cli::CostTable $c]
 } -result {2147483648 536870912 {alpha beta ...} {| Item | Tokens | USD |
@@ -223,6 +223,31 @@ test agent-20 {the CLI: sizes, a cut at a word end, and the cost table} -body {
 | cache write | 0 | 0.0000 |
 | **Total** | | **0.0123** |
 
-| Model calls | Wall time | In model calls | In tools |
-|---:|---:|---:|---:|
-| 3 | 2 min 5 s | 1 min 1 s | 4 s |}}
+| Model calls | Wall time | In model calls | In tools | Waiting for the coordinator |
+|---:|---:|---:|---:|---:|
+| 3 | 2 min 5 s | 1 min 1 s | 4 s | 30 s |}}
+
+test agent-21 {a state folder of version 0 loads: a running agent goes on, and a broken one is skipped} -body {
+    set st0 [tmpdir state0]
+    set m [fake {[]}]
+    file mkdir $st0/agents/a1 $st0/agents/a2
+    harness::u::spit $st0/agents/a1/meta.json [ztcl::json encode -auto [dict create id a1 model $m dir [harness::paths::root $w] level none net false run off \
+        state running reason "" question "" turns 1 max_turns 40 tokens 10 max_tokens 400000 max_out 4096 in 5 out 5 created 1 seq 1]]
+    harness::u::spit $st0/agents/a1/messages.jsonl {{"role":"user","content":[{"text":"go"}]}}
+    harness::u::spit $st0/agents/a2/meta.json "\{broken"
+    set ::bgCount 0
+    rename ::bgerror ::bgerrorSaved
+    proc ::bgerror {msg} { incr ::bgCount; ::bgerrorSaved $msg }
+    array unset harness::agent::A
+    array unset harness::agent::Iso
+    harness::agent::init $st0
+    waitFor {expr {[dict get [harness::agent::meta a1] state] ne "running"}}
+    rename ::bgerror {}
+    rename ::bgerrorSaved ::bgerror
+    list [harness::agent::ids] [dict get [harness::agent::meta a1] state] $::bgCount
+} -result {a1 done 0}
+
+test agent-22 {the usage text keeps its placeholders} -body {
+    set u [harness::cli::usage]
+    list [string match "*--check NAME=COMMAND*" $u] [string match "*--branch NAME*" $u] [string match "usage: $::harness::NAME COMMAND*" $u]
+} -result {1 1 1}

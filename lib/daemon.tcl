@@ -316,5 +316,6 @@ proc harness::daemon::Cost {id} {
     harness::u::jo id [harness::u::js $id] model [harness::u::js [dict get $m model]] priced [harness::u::jb [expr {$p ne ""}]] \
         rows [harness::u::jl $rows] usd [harness::u::jn [format %.4f $total]] calls [harness::u::jn [dict get $m turns]] \
         wall_ms [harness::u::jn [expr {$end - [dict get $m created]}]] model_ms [harness::u::jn [dict get $m model_ms]] \
-        tool_ms [harness::u::jn [dict get $m tool_ms]]
+        tool_ms [harness::u::jn [dict get $m tool_ms]] \
+        idle_ms [harness::u::jn [expr {[dict get $m idle_ms] + ([dict get $m paused] > 0 && [dict get $m state] ne "running" ? $end - [dict get $m paused] : 0)}]]
 }

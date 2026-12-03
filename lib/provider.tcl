@@ -22,6 +22,8 @@
 
 namespace eval harness::provider {
     variable region us-east-1
+    # The aws program: a name on PATH, or a path (the tests use a stub).
+    variable aws aws
     variable transport [expr {$::harness::sigv4::ok ? "sigv4" : "aws"}]
     # The home folder, for the credentials file of AWS.
     variable home ""
@@ -81,12 +83,13 @@ proc harness::provider::Bedrock {model req} {
         harness::u::spit [file join $dir req-tools.json] [dict get $req tools] 0o600
     } e]} { return [Fail "the request files: $e"] }
     set cfg [harness::u::jo maxTokens [harness::u::jn [dict get $req maxTokens]]]
-    set cmd [list aws bedrock-runtime converse --region $region --model-id $model --output json \
+    variable aws
+    set cmd [list $aws bedrock-runtime converse --region $region --model-id $model --output json \
         --messages file://[file join $dir req-messages.json] \
         --system file://[file join $dir req-system.json] \
         --tool-config file://[file join $dir req-tools.json] \
         --inference-config $cfg]
-    set r [harness::isolate::Pipe [list {*}$cmd < /dev/null 2>@1]]
+    set r [harness::isolate::program [list {*}$cmd < /dev/null 2>@1]]
     set out [dict get $r output]
     if {[dict get $r code] != 0 || ![ztcl::json valid $out]} {
         return [dict create ok 0 error "the aws program failed (exit [dict get $r code]): [harness::u::line $out 400]"]

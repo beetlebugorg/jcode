@@ -251,8 +251,17 @@ proc harness::isolate::Watch {co idle limit} {
     set Watch($co) [after 1000 [list harness::isolate::Watch $co $idle $limit]]
 }
 
+# Runs a program of the daemon itself (the aws program, getent) with the
+# output on a channel, and yields until its end, at most LIMIT seconds.
+# A stop of the agent kills it by its process ids.
+proc harness::isolate::program {cmd {limit 600}} {
+    Pipe $cmd prog "" [dict create idle 0 limit $limit]
+}
+
 # Runs a pipeline of the host (or of a guest, with -isolation vm) with
-# the output on a channel, and yields until its end.
+# the output on a channel, and yields until its end. KIND is host (a
+# command of an agent, with the marker EXTRA), vm (the guest EXTRA), or
+# prog (a program of the daemon). H has idle and limit.
 proc harness::isolate::Pipe {cmd kind extra h} {
     variable Seen
     if {[catch {::open |$cmd r} ch]} {
@@ -351,6 +360,7 @@ proc harness::isolate::kill {co {why ""}} {
             foreach g [Groups $marker] { catch {exec kill -KILL -- -$g} }
             if {$kind eq "host"} { foreach p [pid $w] { catch {exec kill -KILL $p} } }
         }
+        prog { foreach p [pid $w] { catch {exec kill -KILL $p} } }
         sock { catch {::close $w} }
         vm {
             catch {ztcl::vm delete $extra}

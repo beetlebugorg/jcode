@@ -11,25 +11,25 @@
 namespace eval harness::cli {}
 
 proc harness::cli::usage {} {
-    string map [list NAME $::harness::NAME] {usage: NAME COMMAND ...
-  NAME serve [--port N]                   run the daemon (127.0.0.1 only)
-  NAME start --dir D --model M --brief FILE [--isolation none|process|vm] [--net]
+    string map [list %P $::harness::NAME] {usage: %P COMMAND ...
+  %P serve [--port N]                   run the daemon (127.0.0.1 only)
+  %P start --dir D --model M --brief FILE [--isolation none|process|vm] [--net]
         [--run off|all|WORD,WORD] [--max-turns N] [--max-tokens N] [--max-out N]
         [--idle-timeout S] [--exec-timeout S] [--mem SIZE] [--write PATH]... [--env K=V]...
         [--check NAME=COMMAND]... [--clone URL|PATH --branch NAME [--seed-cache DIR]]
-  NAME list                               the agents, one line each
-  NAME send ID TEXT...                    a message to the agent (TEXT - reads stdin)
-  NAME read ID [--since N] [--full] [--json]  the new transcript entries
-  NAME tail ID [--since N]                follow the transcript
-  NAME ask ID                             the full question of the agent
-  NAME wait ID [--timeout S]              wait until the agent is not running
-  NAME interrupt ID                       stop the running command; the agent goes on
-  NAME cost ID                            a Markdown table of tokens, USD, and times
-  NAME diff ID                            the changes since the start commit
-  NAME stop ID                            stop the agent
+  %P list                               the agents, one line each
+  %P send ID TEXT...                    a message to the agent (TEXT - reads stdin)
+  %P read ID [--since N] [--full] [--json]  the new transcript entries
+  %P tail ID [--since N]                follow the transcript
+  %P ask ID                             the full question of the agent
+  %P wait ID [--timeout S]              wait until the agent is not running
+  %P interrupt ID                       stop the running command; the agent goes on
+  %P cost ID                            a Markdown table of tokens, USD, and times
+  %P diff ID                            the changes since the start commit
+  %P stop ID                            stop the agent
 States: running, asks, done, stalled, failed (send goes on), capped, stopped.
-  NAME tui                                the terminal client
-  NAME gui                                the window client (ztk)
+  %P tui                                the terminal client
+  %P gui                                the window client (ztk)
 Options of each command: --state DIR (the state folder).}
 }
 
@@ -180,9 +180,10 @@ proc harness::cli::CostTable {c} {
     }
     lappend lines "| **Total** | | **[format %.4f [dict get $c usd]]** |"
     lappend lines ""
-    lappend lines "| Model calls | Wall time | In model calls | In tools |"
-    lappend lines "|---:|---:|---:|---:|"
-    lappend lines "| [dict get $c calls] | [Dur [dict get $c wall_ms]] | [Dur [dict get $c model_ms]] | [Dur [dict get $c tool_ms]] |"
+    set idle [expr {[dict exists $c idle_ms] ? [dict get $c idle_ms] : 0}]
+    lappend lines "| Model calls | Wall time | In model calls | In tools | Waiting for the coordinator |"
+    lappend lines "|---:|---:|---:|---:|---:|"
+    lappend lines "| [dict get $c calls] | [Dur [dict get $c wall_ms]] | [Dur [dict get $c model_ms]] | [Dur [dict get $c tool_ms]] | [Dur $idle] |"
     if {![dict get $c priced]} { lappend lines "" "No price for the model [dict get $c model] in config.json." }
     join $lines \n
 }
