@@ -19,11 +19,14 @@ set ::skipped 0
 set ::tmpBase /tmp
 set ::have(live) 0
 set ::ztcl ztcl
+set ::ztk ""
+set ::have(ztk) 0
 while {[string match --* [lindex $argv 0]]} {
     switch -- [lindex $argv 0] {
         --tmp { set ::tmpBase [lindex $argv 1]; set argv [lrange $argv 2 end] }
         --live { set ::have(live) 1; set argv [lrange $argv 1 end] }
         --ztcl { set ::ztcl [lindex $argv 1]; set argv [lrange $argv 2 end] }
+        --ztk { set ::ztk [lindex $argv 1]; set ::have(ztk) [expr {$::ztk ne ""}]; set argv [lrange $argv 2 end] }
         default { puts stderr "unknown option [lindex $argv 0]"; exit 2 }
     }
 }
