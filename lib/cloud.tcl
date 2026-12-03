@@ -472,6 +472,7 @@ proc jcode::cloud::begin {id o} {
             region [jcode::u::js [dict get $conf region]] max_turns [jcode::u::jn [dict get $o max_turns]] \
             max_tokens [jcode::u::jn [dict get $o max_tokens]] max_out [jcode::u::jn [dict get $o max_out]] \
             idle_timeout [jcode::u::jn [dict get $o idle_timeout]] exec_timeout [jcode::u::jn [dict get $o exec_timeout]] \
+            env [ztcl::json object {*}[concat {*}[lmap {k v} [expr {[dict exists $o env] ? [dict get $o env] : {}}] { list $k [jcode::u::js $v] }]]] \
             answer_s [jcode::u::jn [dict get $conf answer_s]] deadline [jcode::u::jn $deadline] \
             cache [jcode::u::jl [lmap c [Caches $o] { jcode::u::jo name [jcode::u::js [dict get $c name]] dir [jcode::u::js [dict get $c dir]] }]] \
             save [jcode::u::jl [lmap c [Saves $o] { jcode::u::jo name [jcode::u::js [dict get $c name]] dir [jcode::u::js [dict get $c dir]] }]]] 0o600
@@ -678,7 +679,8 @@ proc jcode::cloud::worker {store job dir} {
     jcode::agent::init [file join $dir state]
     set id [jcode::agent::start [dict create model [dict get $j model] dir $work brief [dict get $j brief] level none \
         run [dict get $j run] max_turns [dict get $j max_turns] max_tokens [dict get $j max_tokens] \
-        max_out [dict get $j max_out] idle_timeout 0 exec_timeout [dict get $j exec_timeout]]]
+        max_out [dict get $j max_out] idle_timeout 0 exec_timeout [dict get $j exec_timeout] \
+        env [expr {[dict exists $j env] ? [dict get $j env] : {}}]]]
     # On the instance a command with no output is not stopped (a build or
     # a check is often silent): the worker puts a heartbeat, and the hard
     # limit of the command (exec_timeout) and of the instance stay.

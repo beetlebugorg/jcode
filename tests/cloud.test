@@ -74,7 +74,7 @@ proc ccli {args} {
 }
 
 test cloud-3 {a job runs on a fake instance: the question, the answer, the report, the commits on jcode/a1, and the cost of the instance} -constraints coroutine -body {
-    set id [ccli start --dir $::cw --model fake:$::cfake --brief $::cbrief --isolation cloud --run all]
+    set id [ccli start --dir $::cw --model fake:$::cfake --brief $::cbrief --isolation cloud --run all --env JTEST=yes]
     set w1 [ccli wait $id --timeout 40]
     set s [ccli send $id no]
     set w2 [ccli wait $id --timeout 40]
@@ -83,11 +83,12 @@ test cloud-3 {a job runs on a fake instance: the question, the answer, the repor
     if {[catch {exec git -C $::cw log --format=%s jcode/a1} log]} { return [list $w1 $s $w2 $r [jcode::u::slurp $::cst.log]] }
     set file [exec git -C $::cw show jcode/a1:hello.sh]
     set who [exec git -C $::cw log -1 --format=%an/%ae jcode/a1]
+    set jenv [dict get [jcode::u::parse [jcode::u::slurp [lindex [glob $::cstore/jobs/*/in/job.json] 0]]] env]
     list $id [string match "a1 asks cloud *Also a --help?" $w1] [string match "a1 running cloud*" $s] [string match "a1 done cloud*" $w2] \
         [string match "*note: cloud: the instance fake-*report: hello.sh takes a name*" $r] [regexp {note: cloud: the commits of the agent are on the branch jcode/a1; the agent started \d+ s after the launch \(the worker [0-9.]+ s, the caches [0-9.]+ s\)} $r] \
-        $log [string match {*${1:-world}*} $file] [ccli cloud ls] $who
+        $log [string match {*${1:-world}*} $file] [ccli cloud ls] $who $jenv
 } -result {a1 1 1 1 1 1 {jcode a1: Make hello.sh take a name.
-init} 1 {no instance} {Test Person/test@example.org}}
+init} 1 {no instance} {Test Person/test@example.org} {JTEST yes}}
 
 test cloud-4 {a work folder with changes that are not committed is refused, and starts no instance} -body {
     jcode::u::spit $::cw/new.txt x

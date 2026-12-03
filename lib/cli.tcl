@@ -34,6 +34,7 @@ proc jcode::cli::usage {} {
   %P diff ID                            the changes since the start commit
   %P stop ID                            stop the agent
 States: running, asks, done, stalled, failed (send goes on), capped, stopped.
+  %P pr ID --issue N [--dry-run]       pushes the commits of ID as jcode/N-SLUG and opens a pull request
   %P cloud ls | reap                   the instances of the level cloud; reap ends each one past its deadline
   %P tui                                the terminal client
   %P gui                                the window client (ztk)
@@ -42,7 +43,7 @@ Options of each command: --state DIR (the state folder).}
 
 # The commands of the API, for main.tcl: another first word is a chat.
 proc jcode::cli::commands {} {
-    list serve start list send read wait stop tui gui help tail ask interrupt cost diff cloud worker
+    list serve start list send read wait stop tui gui help tail ask interrupt cost diff cloud worker pr
 }
 
 # Reads ARGV into a plan: a dict with cmd, state, and the options.
@@ -51,7 +52,7 @@ proc jcode::cli::parse {argv home} {
     set flags {--port 1 --bind 1 --dir 1 --model 1 --brief 1 --isolation 1 --net 0 --run 1
         --max-turns 1 --max-tokens 1 --max-out 1 --since 1 --full 0 --json 0 --timeout 1 --state 1 --home 1
         --idle-timeout 1 --exec-timeout 1 --mem 1 --write 1 --env 1 --check 1 --clone 1 --branch 1 --seed-cache 1
-        --instance-type 1 --save-cache 1}
+        --instance-type 1 --save-cache 1 --issue 1 --dry-run 0}
     # The flags that can come more than once: a list.
     set many {--write --env --check --save-cache}
     set rest {}
@@ -80,7 +81,7 @@ proc jcode::cli::parse {argv home} {
     dict set plan args $rest
     set cmd [dict get $plan cmd]
     set need {serve 0 start 0 list 0 send 2 read 1 wait 1 stop 1 tui 0 gui 0 help 0
-        tail 1 ask 1 interrupt 1 cost 1 diff 1 cloud 1}
+        tail 1 ask 1 interrupt 1 cost 1 diff 1 cloud 1 pr 1}
     if {![dict exists $need $cmd]} { error "unknown command \"$cmd\"\n[usage]" }
     if {[llength $rest] < [dict get $need $cmd]} { error [usage] }
     if {$cmd eq "start"} {
@@ -276,6 +277,12 @@ proc jcode::cli::run {plan {stdin ""}} {
         }
         cost {
             return [CostTable [call $st GET /api/agents/[lindex $a 0]/cost]]
+        }
+        pr {
+            if {![dict exists $plan issue]} { error "pr needs --issue N" }
+            set id [lindex $a 0]
+            return [jcode::pr::run [call $st GET /api/agents/$id] [call $st GET /api/agents/$id/cost] \
+                [dict get $plan issue] [dict exists $plan dry-run] [file join $st pr-tmp]]
         }
         cloud {
             switch -- [lindex $a 0] {

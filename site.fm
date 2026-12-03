@@ -45,6 +45,7 @@ pages {
     docs/reference/commands/cost.md
     docs/reference/commands/diff.md
     docs/reference/commands/cloud.md
+    docs/reference/commands/pr.md
     docs/reference/commands/tui.md
     docs/reference/commands/gui.md
     group Reference/More

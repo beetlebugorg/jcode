@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: MIT
+#
+# jcode pr: the checks before a push, the branch name, and the body. No
+# test pushes or calls GitHub.
+
+proc prRepo {} {
+    set d [tmpdir prrepo]
+    exec git -C $d init -q -b main
+    exec git -C $d config user.name "Pat Doe"
+    exec git -C $d config user.email pat@example.org
+    jcode::u::spit $d/a.txt a
+    exec git -C $d add .
+    exec git -C $d commit -qm init
+    exec git -C $d branch jcode/a1
+    return $d
+}
+
+proc prCommit {d args} {
+    exec git -C $d checkout -q jcode/a1
+    jcode::u::spit $d/b.txt [clock clicks]
+    exec git -C $d add .
+    exec git -C $d {*}$args 2>@1
+    exec git -C $d checkout -q main
+}
+
+test pr-1 {a branch with one commit of the identity of the folder passes} -body {
+    set d [prRepo]
+    prCommit $d commit -qm "Add b"
+    jcode::pr::Check $d main jcode/a1
+} -result {}
+
+test pr-2 {another author, an attribution line, a binary file, and a generated file are refused} -body {
+    set d [prRepo]
+    prCommit $d -c user.name=root -c user.email=root@ip-10-0-0-1 commit -qm "Add b"
+    prCommit $d commit -qm "Add c\n\nCo-Authored-By: Someone <x@y>"
+    exec git -C $d checkout -q jcode/a1
+    jcode::u::spitBytes $d/x.bin "\x00\x01\x02"
+    file mkdir $d/zig-out
+    jcode::u::spit $d/zig-out/y.txt y
+    exec git -C $d add -f .
+    exec git -C $d commit -qm "Add files"
+    exec git -C $d checkout -q main
+    set p [jcode::pr::Check $d main jcode/a1]
+    list [llength [lsearch -all $p "*: the author is root <root@ip-10-0-0-1>, not Pat Doe <pat@example.org>"]] \
+        [llength [lsearch -all $p "*: the committer is root*"]] \
+        [llength [lsearch -all $p "*: an attribution line: Co-Authored-By: Someone <x@y>"]] \
+        [expr {"a binary file: x.bin" in $p}] [expr {"a generated file: zig-out/y.txt" in $p}]
+} -result {1 1 1 1 1}
+
+test pr-3 {a branch with no commit is refused} -body {
+    set d [prRepo]
+    jcode::pr::Check $d main jcode/a1
+} -result {{the branch jcode/a1 has no commit after the base}}
+
+test pr-4 {the slug of an issue title} -body {
+    list [jcode::pr::Slug "The project and the start"] [jcode::pr::Slug "Add ztcl::crypto hash: SHA-256, SHA-384"]
+} -result {project-start add-ztcl-crypto-hash-sha}
+
+test pr-5 {the body has the report, the cost, and the issue} -body {
+    jcode::pr::Body {report "Did it." created 0 updated 420000 instance_usd 0.0014 tokens 1234} {usd 0.37} 2
+} -result {Did it.
+
+## Cost
+
+| Minutes | Instance USD | Model USD | Tokens |
+|---:|---:|---:|---:|
+| 7 | 0.0014 | 0.3700 | 1234 |
+
+Fixes #2}
