@@ -18,5 +18,6 @@ test gui-1 {the window client lists, reads, and sends} -constraints ztk -body {
     harness::cli::run [harness::cli::parse [list wait a1 --timeout 20 --state $st] ""]
     set r [catch {exec $::ztk --headless --allow socket,channels,file,clock,event [file join $::srcRoot tests gui-check.tcl] $st 2>@1} out]
     exec kill $pid
-    lindex [split [string trim $out] \n] end
+    # ztk can print a note of a slow frame on the standard error.
+    lsearch -inline -glob [split [string trim $out] \n] {gui ok:*}
 } -result {gui ok: a1 * none *} -match glob
