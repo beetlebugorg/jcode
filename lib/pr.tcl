@@ -85,9 +85,12 @@ proc jcode::pr::run {meta cost issue dry tmp {note ""}} {
     set title [string trim [exec git -C $dir log -1 --format=%s [lindex [split [string trim [exec git -C $dir rev-list --reverse $base..$branch]] \n] 0]]]
     set body [Body $meta $cost $issue $note]
     set ms [dict get $iv milestone]
-    set args [list --repo [Repo $dir] --head $head --title $title --label ergo]
+    set label [ModelLabel [dict get $meta model]]
+    set args [list --repo [Repo $dir] --head $head --title $title --label ergo --label $label]
     if {$ms ne "" && $ms ne "null" && [dict exists $ms title]} { lappend args --milestone [dict get $ms title] }
     if {$dry} { return "push $branch as $head\npr: $args\n\n$body" }
+    # The label of the model goes on each request; make it when it is missing.
+    catch {exec gh label create $label --repo [Repo $dir] --color 5319e7 --description "Written by the agent model $label" 2>@1}
     exec git -C $dir push --quiet origin refs/heads/$branch:refs/heads/$head 2>@1
     file mkdir $tmp
     set f [file join $tmp pr-[pid].md]
@@ -96,6 +99,21 @@ proc jcode::pr::run {meta cost issue dry tmp {note ""}} {
         set url [exec gh pr create {*}$args --body-file $f 2>@1]
     } finally { file delete $f }
     return [string trim $url]
+}
+
+# The label of the model id ID: its name and version, such as ergo-1.0
+# for us.amazon.ergo-1.0, opus-5.5 for claude-opus-5-5, or the last part
+# of the id with no region and no vendor.
+proc jcode::pr::ModelLabel {id} {
+    set id [string tolower [lindex [split $id /:] end]]
+    regsub {^(us|eu|apac|global)\.} $id "" id
+    regsub {^[a-z]+\.} $id "" id
+    regsub {^(claude|anthropic)-} $id "" id
+    regsub -- {-v[0-9]+$} $id "" id
+    # name-5-5 or name-5.5 → name-5.5
+    if {[regexp {^([a-z]+)-([0-9]+)[-.]([0-9]+)} $id -> n a b]} { return $n-$a.$b }
+    if {[regexp {^([a-z]+)-([0-9]+)$} $id -> n a]} { return $n-$a }
+    return $id
 }
 
 # OWNER/NAME of the remote origin of DIR.

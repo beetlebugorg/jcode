@@ -67,3 +67,7 @@ test pr-5 {the body has the report, the cost, and the issue} -body {
 | 7 | 0.0014 | 0.3700 | 1234 |
 
 Fixes #2}
+
+test pr-label {the label of a model is its name and version} -body {
+    lmap m {us.amazon.ergo-1.0 claude-opus-5-5 fable-5.2 anthropic.claude-sonnet-4-5-v1 fake:/x/f.json} { jcode::pr::ModelLabel $m }
+} -result {ergo-1.0 opus-5.5 fable-5.2 sonnet-4.5 json}
