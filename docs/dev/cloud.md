@@ -10,7 +10,7 @@ An agent at the level `cloud` runs on its own EC2 instance. The daemon of this m
 4. The daemon starts one Spot instance: Amazon Linux 2023 on arm64, in the subnet and the security group of the config, with no key pair, no SSH, no SSM, the instance profile `jcode-worker`, IMDSv2 only (hop limit 1), `InstanceInitiatedShutdownBehavior=terminate`, and the tags `jcode=1` and `jcode:deadline=UNIXTIME`.
 5. The daemon puts the job below the prefix of the instance, `jobs/P/in/`. P is `ROLEID:INSTANCEID`, the user id (`aws:userid`) of the session of the instance profile. So the policy of the worker role gives each instance only its own keys.
 6. The user data has no secret and names no job. It runs `shutdown -h +MINUTES` first (the hard time limit), finds P with `aws sts get-caller-identity`, installs git, downloads ztcl and checks its SHA-256, waits for `src.tgz`, and runs `jcode worker`. At the end it puts `worker.log` and runs `shutdown -h now`.
-7. The worker clones the bundle and runs the agent at the level `none`: the instance is the sandbox. Each 2 s it reads `in/inbox.jsonl` (the messages of `send`) and `in/control.json` (stop, and a count of interrupts), which the daemon rewrites; the worker cannot list the bucket. It puts `out/transcript.jsonl` and `out/meta.json` when they change.
+7. The worker clones the bundle and runs the agent at the level `none`: the instance is the sandbox. Each 2 s it reads `in/inbox.jsonl` (the messages of `send`) and `in/control.json` (stop, and a count of interrupts), which the daemon rewrites; the worker cannot list the bucket. It puts `out/transcript.jsonl` and `out/meta.json` when they change, and `out/beat` (the time) each 30 s. On the instance a command with no output is not stopped, because a build or a check is often silent; the hard limits of a command (`--exec-timeout`) and of the instance stay. The daemon writes a note when the heartbeat is older than 300 s.
 8. At the end of the task (done, capped, stopped, failed, or a question with no answer for 30 min), the worker commits the changes, and puts `out/result.bundle` (the commits after the base), the last transcript and meta, and `out/end`.
 9. The daemon fetches the bundle into the work folder as the branch `jcode/ID`, adds the cost of the instance, and terminates the instance. The bucket deletes each job after 1 day; the daemon fetches the result at the end of the job, and the time limit is at most 11 h.
 
@@ -55,7 +55,7 @@ A job with `--save-cache NAME=DIR` packs DIR at its end into `out/save/NAME` of 
 
 The owner creates them; jcode creates no IAM resource and no bucket. ACCOUNT is the account id.
 
-- The bucket `jcode-jobs-ACCOUNT-us-east-1`: block all public access, SSE-S3, a lifecycle rule that deletes `jobs/` after 1 day. `cache/` has no lifecycle rule.
+- The bucket `jcode-jobs-ACCOUNT-us-east-1`: block all public access, SSE-S3, a lifecycle rule that deletes `jobs/` after 1 day, and `cache/` after 7 days.
 - A VPC of jcode with public subnets, and the security group `jcode-worker`: no inbound rule; outbound TCP 443 only. Package mirrors must be HTTPS.
 - The tags of each instance and volume: `jcode=1` and `jcode:deadline=UNIXTIME`.
 

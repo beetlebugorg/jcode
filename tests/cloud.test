@@ -122,5 +122,12 @@ test cloud-7 {a bad cache name or folder is refused} -body {
     list [catch {jcode::cloud::CheckCache ../x.tgz /opt} a] $a [catch {jcode::cloud::CheckCache x.tgz opt} b] $b
 } -result {1 {a bad cache name "../x.tgz": use NAME.tgz} 1 {a bad cache folder "opt": use a full path}}
 
+test cloud-8 {an error names no bucket and no account id} -body {
+    jcode::cloud::configure {driver aws bucket jcode-jobs-123456789012-us-east-1} "" "" ""
+    set r [jcode::cloud::Redact "copy failed: s3://jcode-jobs-123456789012-us-east-1/x arn:aws:iam::123456789012:role/r t 1796330311949"]
+    set jcode::cloud::conf ""
+    set r
+} -result {copy failed: s3://BUCKET/x arn:aws:iam::ACCOUNT:role/r t 1796330311949}
+
 catch {exec kill $::cpid}
 set jcode::cloud::conf ""

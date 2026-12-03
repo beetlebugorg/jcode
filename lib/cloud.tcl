@@ -80,7 +80,7 @@ proc jcode::cloud::check {} {
 # output, or an error with the output.
 proc jcode::cloud::Run {cmd {limit 120}} {
     if {[info coroutine] ne ""} {
-        set r [jcode::isolate::program $cmd $limit]
+        set r [jcode::isolate::program [list {*}$cmd < /dev/null 2>@1] $limit]
         if {[dict get $r code] != 0} { error [string trim [dict get $r output]] }
         return [dict get $r output]
     }
@@ -99,6 +99,17 @@ proc jcode::cloud::CheckProfile {} {
     if {[catch {Run [list [dict get $conf aws] configure get role_arn --profile [dict get $conf profile]]} r] || [string trim $r] eq ""} {
         error "the AWS profile \"[dict get $conf profile]\" has no role_arn: add the profile of the role jcode-caller to ~/.aws/config (docs/dev/cloud.md)"
     }
+}
+
+# TEXT with no name of the bucket and no account id, for a transcript or
+# a reply: an error of aws names them.
+proc jcode::cloud::Redact {text} {
+    variable conf
+    if {[dict exists $conf bucket] && [dict get $conf bucket] ne ""} {
+        set text [string map [list [dict get $conf bucket] BUCKET] $text]
+    }
+    regsub -all {(^|[^0-9])[0-9]{12}([^0-9]|$)} $text {\1ACCOUNT\2} text
+    return $text
 }
 
 # --- The store -----------------------------------------------------
@@ -491,7 +502,7 @@ proc jcode::cloud::Poll {id} {
     variable Polling
     set again 1
     if {[catch {set again [Mirror $id]} e]} {
-        jcode::agent::Log $id error "cloud: [jcode::u::line $e 300]"
+        jcode::agent::Log $id error "cloud: [jcode::u::line [Redact $e] 300]"
     }
     if {$again} {
         after [dict get $conf poll_ms] [list jcode::cloud::Tick $id]
@@ -522,6 +533,20 @@ proc jcode::cloud::Mirror {id} {
             jcode::agent::mirror $id $entries
         }
         jcode::agent::remote $id $r
+    }
+    # The heartbeat of the worker: each 30 s while the job runs.
+    set bf [file join [Tmp] $tag-beat]
+    if {[get $store $p/beat $bf]} {
+        set beat [string trim [jcode::u::slurp $bf]]
+        file delete $bf
+        variable Beat
+        if {[string is integer -strict $beat]} {
+            set late [expr {[clock seconds] - $beat}]
+            if {$late > 300 && ![info exists Beat($id)]} {
+                set Beat($id) 1
+                jcode::agent::Log $id note "cloud: no heartbeat of the worker for $late s"
+            } elseif {$late <= 300} { unset -nocomplain Beat($id) }
+        }
     }
     set end [file join [Tmp] $tag-end]
     if {[get $store $p/end $end]} {
@@ -636,11 +661,14 @@ proc jcode::cloud::worker {store job dir} {
     jcode::agent::init [file join $dir state]
     set id [jcode::agent::start [dict create model [dict get $j model] dir $work brief [dict get $j brief] level none \
         run [dict get $j run] max_turns [dict get $j max_turns] max_tokens [dict get $j max_tokens] \
-        max_out [dict get $j max_out] idle_timeout [dict get $j idle_timeout] exec_timeout [dict get $j exec_timeout]]]
+        max_out [dict get $j max_out] idle_timeout 0 exec_timeout [dict get $j exec_timeout]]]
+    # On the instance a command with no output is not stopped (a build or
+    # a check is often silent): the worker puts a heartbeat, and the hard
+    # limit of the command (exec_timeout) and of the instance stay.
     set setupS [expr {([clock milliseconds] - $::jcode::cloud::workerStart) / 1000.0}]
     jcode::u::spit $dir/timing.json [jcode::u::jo setup_s [jcode::u::jn [format %.1f $setupS]] cache_s [jcode::u::jn [format %.1f $cacheS]] ready [jcode::u::jn [clock seconds]]]
     put $store jobs/$job/out/timing.json $dir/timing.json
-    variable W [dict create store $store job $job dir $dir id $id inbox 0 interrupts 0 stopped 0 sent "" last running since [clock seconds] j $j]
+    variable W [dict create store $store job $job dir $dir id $id inbox 0 interrupts 0 stopped 0 sent "" last running since [clock seconds] j $j beat 0]
     after 0 jcode::cloud::WorkTick
     vwait ::jcode::cloud::workDone
     Result
@@ -674,6 +702,11 @@ proc jcode::cloud::WorkTick {} {
                 dict incr W interrupts
                 jcode::agent::interrupt $id
             }
+        }
+        if {[clock seconds] - [dict get $W beat] >= 30} {
+            jcode::u::spit $dir/beat [clock seconds]
+            put $store $p/out/beat $dir/beat
+            dict set W beat [clock seconds]
         }
         set m [jcode::agent::meta $id]
         set sig [list [dict get $m seq] [dict get $m state] [dict get $m tokens]]

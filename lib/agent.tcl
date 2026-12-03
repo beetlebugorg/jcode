@@ -92,6 +92,10 @@ proc jcode::agent::init {stateRoot} {
             ended { dict set A($id) state capped }
         }
         set M($id) $msgs
+        # The meta can be older than the last entry: the next entry
+        # follows the last one of the transcript.
+        set last [lindex [read $id 0] end]
+        if {$last ne "" && [dict get $last n] > [dict get $A($id) seq]} { dict set A($id) seq [dict get $last n] }
         if {[dict get $A($id) level] eq "cloud"} {
             # The job runs on its instance: the poll goes on.
             if {[dict get $A($id) instance_usd] eq "" && [dict get $A($id) job] ne ""} { after 0 [list jcode::cloud::watch $id] }
@@ -254,7 +258,7 @@ proc jcode::agent::StartCloud {o dir} {
     set why [jcode::isolate::check cloud]
     if {$why ne ""} { error $why }
     set id [NextId 1]
-    set c [jcode::cloud::begin $id [dict replace $o dir $dir]]
+    if {[catch {jcode::cloud::begin $id [dict replace $o dir $dir]} c]} { error [jcode::cloud::Redact $c] }
     NextId
     file mkdir [Dir $id]
     set A($id) [dict create id $id model [dict get $o model] dir $dir level cloud \
@@ -319,6 +323,7 @@ proc jcode::agent::remote {id r} {
 # when the worker gave none.
 proc jcode::agent::cloudEnd {id state why usd} {
     variable A
+    set why [jcode::cloud::Redact $why]
     dict set A($id) instance_usd $usd
     if {$state ne ""} {
         dict set A($id) state $state
