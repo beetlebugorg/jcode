@@ -36,7 +36,7 @@ namespace eval jcode::agent {
     variable Iso
     variable Await
     variable Waiters
-    variable system {You are a coding agent. You work only in your work folder, with your tools. Paths are relative to the work folder. Act only through tool calls: a tool call written as text does nothing. Keep each input of a tool small: write a large file in parts with write_file and edit_file. Keep each answer short. When you need a decision or facts that you do not have, call ask_coordinator. When the work is done, call finish with your report.}
+    variable system {You are a coding agent. You work only in your work folder, with your tools. Paths are relative to the work folder. Act only through tool calls: a tool call written as text does nothing. Keep each input of a tool small: write a large file in parts with write_file and edit_file. Keep each answer short. When you need a decision or facts that you do not have, call ask_coordinator. When the work is done, call finish with your report. Each turn sends the whole conversation again, so each read costs on each later turn: keep reads small. Read a large file in parts: outline first, then read_file with offset and limit. Search with a narrow pattern in a narrow folder. Do not read whole docs; read the sections that the task names.}
     # The replies with no tool call in a row before the state stalled.
     variable maxNudges 3
     variable metaSchema {object {id string model string dir string level string net bool run string

@@ -22,6 +22,10 @@ namespace eval jcode::tools {
     variable fileMax 16777216
     variable listMax 400
     variable searchMax 200
+    # A read_file with no limit gives at most this many lines.
+    variable readLines 300
+    # The lines of outline: the definitions and the headings.
+    variable outlineRe {^\s*(proc |namespace eval |(pub )?fn |(pub )?const [A-Za-z_][A-Za-z0-9_]* = (struct|enum|union)|test [-a-z0-9."]|#{1,4} |def |class |func |export (function|const|class) )}
 }
 
 proc jcode::tools::Spec {name text props required} {
@@ -41,6 +45,8 @@ proc jcode::tools::config {run {checks {}}} {
     set t {}
     lappend t [Spec read_file "Read a text file of the work folder. Paths are relative to the work folder." \
         {path string "The path." offset integer "The first line, from 1." limit integer "The most lines."} {path}]
+    lappend t [Spec outline "The outline of a text file: the line number and the text of each definition and heading. Use it before read_file on a large file." \
+        {path string "The path."} {path}]
     lappend t [Spec write_file "Write a text file of the work folder. Makes the folders of the path." \
         {path string "The path." content string "The full text of the file."} {path content}]
     lappend t [Spec edit_file "Replace one exact text in a file. The old text must occur exactly once." \
@@ -98,6 +104,8 @@ proc jcode::tools::Arg {in key {default ""}} {
 
 proc jcode::tools::Do {root iso name in} {
     variable readMax
+    variable readLines
+    variable outlineRe
     variable listMax
     variable searchMax
     switch $name {
@@ -108,12 +116,32 @@ proc jcode::tools::Do {root iso name in} {
             set lines [split [jcode::u::slurpAny $p] \n]
             set from [expr {max(1, [Arg $in offset 1])}]
             set n [Arg $in limit 0]
+            set more ""
+            if {$n <= 0 && [llength $lines] - $from + 1 > $readLines} {
+                set n $readLines
+                set more "\n... (the file has [llength $lines] lines; this is lines $from to [expr {$from + $n - 1}]: use outline, or offset and limit)"
+            }
             set to [expr {$n > 0 ? $from + $n - 2 : [llength $lines] - 1}]
-            set text [join [lrange $lines [expr {$from - 1}] $to] \n]
+            set text [join [lrange $lines [expr {$from - 1}] $to] \n]$more
             if {[string length $text] > $readMax} {
                 set text "[string range $text 0 $readMax]\n... (cut: use offset and limit)"
             }
             return [dict create ok 1 text $text]
+        }
+        outline {
+            set p [jcode::paths::resolve $root [Arg $in path]]
+            if {![file isfile $p]} { error "no file [Arg $in path]" }
+            Size $p
+            set out {}
+            set n 0
+            foreach line [split [jcode::u::slurpAny $p] \n] {
+                incr n
+                if {[regexp $outlineRe $line]} {
+                    lappend out "$n: [jcode::u::line $line 120]"
+                    if {[llength $out] >= 300} { lappend out "... (the outline stops at 300 lines)"; break }
+                }
+            }
+            return [dict create ok 1 text "[Arg $in path]: $n lines\n[join $out \n]"]
         }
         write_file {
             set p [jcode::paths::resolve $root [Arg $in path]]

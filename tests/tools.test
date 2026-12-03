@@ -84,3 +84,15 @@ test tools-10 {write_file and edit_file keep the permissions of the file} -const
     list $a [file attributes $::w/x.sh -permissions] [jcode::u::slurp $::w/x.sh]
 } -result {00755 00755 {echo c
 }}
+
+test tools-outline {outline gives the definitions and the headings with their lines, and a read with no limit stops at 300 lines} -body {
+    jcode::u::spit $::w/o.tcl "# Title\nset x 1\nproc a {} {\n    return 1\n}\n## Part\nproc b {} {}\n"
+    set lines {}
+    for {set i 1} {$i <= 400} {incr i} { lappend lines "line $i" }
+    jcode::u::spit $::w/big.txt [join $lines \n]
+    set r [tool read_file {path big.txt}]
+    set o [lindex [tool outline {path o.tcl}] 1]
+    list [lmap l [split $o \n] { lindex [split $l :] 0 }] [lindex [split [lindex $r 1] \n] 299] [lindex [split [lindex $r 1] \n] end] \
+        [lindex [tool read_file {path big.txt offset 390 limit 2}] 1]
+} -result {{o.tcl 1 3 6 7} {line 300} {... (the file has 400 lines; this is lines 1 to 300: use outline, or offset and limit)} {line 390
+line 391}}
