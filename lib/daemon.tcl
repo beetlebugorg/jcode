@@ -21,7 +21,11 @@ namespace eval harness::daemon {
     variable port 0
     variable token ""
     variable config {}
-    variable defaults {isolation process region us-east-1 max_turns 40 max_tokens 400000 max_out 4096}
+    # prices: USD for 1M tokens of each model (input, output, cache read,
+    # cache write).
+    variable defaults {isolation process region us-east-1 max_turns 40 max_tokens 400000 max_out 4096
+        idle_timeout 300 exec_timeout 1800 mem ""
+        prices {us.amazon.ergo-1.0 {in 1.10 out 3.30 cache_read 0.033 cache_write 1.375}}}
     variable sessions
     variable sessionMs 43200000
     variable holds
@@ -180,9 +184,11 @@ proc harness::daemon::Api {req} {
             return [Json $ch 200 [harness::u::jo agents [harness::u::jl [lmap i [harness::agent::ids] { Meta $i }]]]]
         }
         if {$m eq "POST"} {
-            set o [dict filter $body script {k v} { expr {$k in {model dir brief level net run max_turns max_tokens max_out}} }]
+            set o [dict filter $body script {k v} { expr {$k in {model dir brief level net run max_turns max_tokens max_out
+                idle_timeout exec_timeout mem write env checks base}} }]
             set o [dict merge [dict create level [dict get $config isolation] max_turns [dict get $config max_turns] \
-                max_tokens [dict get $config max_tokens] max_out [dict get $config max_out]] $o]
+                max_tokens [dict get $config max_tokens] max_out [dict get $config max_out] \
+                idle_timeout [dict get $config idle_timeout] exec_timeout [dict get $config exec_timeout] mem [dict get $config mem]] $o]
             if {[catch {harness::agent::start $o} r]} { return [Err $ch 400 $r] }
             return [Json $ch 200 [harness::u::jo id [harness::u::js $r]]]
         }
@@ -211,6 +217,11 @@ proc harness::daemon::Api {req} {
             harness::agent::stop $id
             return [Json $ch 200 [Meta $id]]
         }
+        POST/interrupt {
+            if {![harness::agent::interrupt $id]} { return [Err $ch 409 "the agent $id runs no command"] }
+            return [Json $ch 200 [Meta $id]]
+        }
+        GET/cost { return [Json $ch 200 [Cost $id]] }
     }
     Err $ch 404 "no such path"
 }
@@ -284,4 +295,26 @@ proc harness::daemon::Unhold {ch id} {
     if {[info exists holds($ch)]} { after cancel $holds($ch); unset holds($ch) }
     if {[info exists on]} { dict unset on $ch }
     harness::agent::dropWaiter $id [list harness::daemon::Fire $ch]
+}
+
+# The cost of an agent: the four token counts, the USD of each with the
+# prices of the config, the model calls, and the times.
+proc harness::daemon::Cost {id} {
+    variable config
+    set m [harness::agent::meta $id]
+    set p {}
+    if {[dict exists $config prices [dict get $m model]]} { set p [dict get $config prices [dict get $m model]] }
+    set rows {}
+    set total 0.0
+    foreach k {in out cache_read cache_write} {
+        set n [dict get $m $k]
+        set usd [expr {[dict exists $p $k] ? $n * double([dict get $p $k]) / 1e6 : 0.0}]
+        set total [expr {$total + $usd}]
+        lappend rows [harness::u::jo kind [harness::u::js $k] tokens [harness::u::jn $n] usd [harness::u::jn [format %.4f $usd]]]
+    }
+    set end [expr {[dict get $m state] eq "running" ? [harness::u::now] : max([dict get $m updated], [dict get $m created])}]
+    harness::u::jo id [harness::u::js $id] model [harness::u::js [dict get $m model]] priced [harness::u::jb [expr {$p ne ""}]] \
+        rows [harness::u::jl $rows] usd [harness::u::jn [format %.4f $total]] calls [harness::u::jn [dict get $m turns]] \
+        wall_ms [harness::u::jn [expr {$end - [dict get $m created]}]] model_ms [harness::u::jn [dict get $m model_ms]] \
+        tool_ms [harness::u::jn [dict get $m tool_ms]]
 }

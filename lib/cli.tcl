@@ -15,11 +15,19 @@ proc harness::cli::usage {} {
   NAME serve [--port N]                   run the daemon (127.0.0.1 only)
   NAME start --dir D --model M --brief FILE [--isolation none|process|vm] [--net]
         [--run off|all|WORD,WORD] [--max-turns N] [--max-tokens N] [--max-out N]
+        [--idle-timeout S] [--exec-timeout S] [--mem SIZE] [--write PATH]... [--env K=V]...
+        [--check NAME=COMMAND]... [--clone URL|PATH --branch NAME [--seed-cache DIR]]
   NAME list                               the agents, one line each
   NAME send ID TEXT...                    a message to the agent (TEXT - reads stdin)
-  NAME read ID [--since N] [--full]       the new transcript entries
-  NAME wait ID [--timeout S]              wait until the agent needs input or ends
+  NAME read ID [--since N] [--full] [--json]  the new transcript entries
+  NAME tail ID [--since N]                follow the transcript
+  NAME ask ID                             the full question of the agent
+  NAME wait ID [--timeout S]              wait until the agent is not running
+  NAME interrupt ID                       stop the running command; the agent goes on
+  NAME cost ID                            a Markdown table of tokens, USD, and times
+  NAME diff ID                            the changes since the start commit
   NAME stop ID                            stop the agent
+States: running, asks, done, stalled, failed (send goes on), capped, stopped.
   NAME tui                                the terminal client
   NAME gui                                the window client (ztk)
 Options of each command: --state DIR (the state folder).}
@@ -29,7 +37,10 @@ Options of each command: --state DIR (the state folder).}
 proc harness::cli::parse {argv home} {
     set plan [dict create cmd "" state "" home $home args {}]
     set flags {--port 1 --bind 1 --dir 1 --model 1 --brief 1 --isolation 1 --net 0 --run 1
-        --max-turns 1 --max-tokens 1 --max-out 1 --since 1 --full 0 --timeout 1 --state 1 --home 1}
+        --max-turns 1 --max-tokens 1 --max-out 1 --since 1 --full 0 --json 0 --timeout 1 --state 1 --home 1
+        --idle-timeout 1 --exec-timeout 1 --mem 1 --write 1 --env 1 --check 1 --clone 1 --branch 1 --seed-cache 1}
+    # The flags that can come more than once: a list.
+    set many {--write --env --check}
     set rest {}
     for {set i 0} {$i < [llength $argv]} {incr i} {
         set w [lindex $argv $i]
@@ -37,7 +48,11 @@ proc harness::cli::parse {argv home} {
             set k [string range $w 2 end]
             if {[dict get $flags $w]} {
                 if {$i + 1 >= [llength $argv]} { error "$w needs a value" }
-                dict set plan $k [lindex $argv [incr i]]
+                if {$w in $many} {
+                    dict lappend plan $k [lindex $argv [incr i]]
+                } else {
+                    dict set plan $k [lindex $argv [incr i]]
+                }
             } else {
                 dict set plan $k 1
             }
@@ -51,17 +66,56 @@ proc harness::cli::parse {argv home} {
     }
     dict set plan args $rest
     set cmd [dict get $plan cmd]
-    set need {serve 0 start 0 list 0 send 2 read 1 wait 1 stop 1 tui 0 gui 0 help 0}
+    set need {serve 0 start 0 list 0 send 2 read 1 wait 1 stop 1 tui 0 gui 0 help 0
+        tail 1 ask 1 interrupt 1 cost 1 diff 1}
     if {![dict exists $need $cmd]} { error "unknown command \"$cmd\"\n[usage]" }
     if {[llength $rest] < [dict get $need $cmd]} { error [usage] }
     if {$cmd eq "start"} {
         foreach k {dir model brief} { if {![dict exists $plan $k]} { error "start needs --$k" } }
+        if {[dict exists $plan clone] != [dict exists $plan branch]} { error "--clone needs --branch, and --branch needs --clone" }
+        if {[dict exists $plan seed-cache] && ![dict exists $plan clone]} { error "--seed-cache needs --clone" }
+        if {[dict exists $plan mem]} { dict set plan mem [Size [dict get $plan mem]] }
+        foreach k {env check} {
+            foreach kv [expr {[dict exists $plan $k] ? [dict get $plan $k] : {}}] {
+                if {![regexp {^[^=]+=.} $kv]} { error "--$k needs NAME=VALUE: $kv" }
+            }
+        }
     }
     if {[dict get $plan state] eq ""} {
         if {[dict get $plan home] eq ""} { error "give --state DIR" }
         dict set plan state [file join [dict get $plan home] .local state $::harness::NAME]
     }
     return $plan
+}
+
+# A size: N, NK, NM, or NG (powers of 1024). Gives bytes.
+proc harness::cli::Size {text} {
+    if {![regexp -nocase {^(\d+)([kmg]?)$} $text -> n u]} { error "a bad size \"$text\": use N, NK, NM, or NG" }
+    expr {$n * (1 << (10 * [lsearch {"" k m g} [string tolower $u]]))}
+}
+
+# The pairs K=V of a list as a dict.
+proc harness::cli::Pairs {list} {
+    set d {}
+    foreach kv $list {
+        set i [string first = $kv]
+        dict set d [string range $kv 0 [expr {$i - 1}]] [string range $kv [expr {$i + 1}] end]
+    }
+    return $d
+}
+
+# Makes the work folder DIR as a clone of SRC (not a worktree) on a new
+# branch, and copies the cache SEED in. Gives the start commit.
+proc harness::cli::Clone {src dir branch seed} {
+    if {[file exists $dir]} { error "the folder of --dir exists: $dir; --clone makes it" }
+    if {![regexp {^[A-Za-z0-9._/-]+$} $branch] || [string match -* $branch]} { error "a bad branch name \"$branch\"" }
+    exec git clone --quiet -- $src $dir 2>@1
+    exec git -C $dir checkout --quiet -b $branch 2>@1
+    if {$seed ne ""} {
+        if {![file isdirectory $seed]} { error "no folder $seed for --seed-cache" }
+        exec cp -a -- [file normalize $seed] [file join $dir [file tail $seed]]
+    }
+    string trim [exec git -C $dir rev-parse HEAD]
 }
 
 # The port and the token of the daemon of the state folder.
@@ -95,14 +149,49 @@ proc harness::cli::Tok {m} {
     join $out " "
 }
 
-proc harness::cli::Short {m} {
-    set s "[dict get $m id] [dict get $m state] [dict get $m level] turns [dict get $m turns]/[dict get $m max_turns] tokens [dict get $m tokens] ([Tok $m]) [dict get $m model] [dict get $m dir]"
+# TEXT on one line, cut at a word end before MAX characters.
+proc harness::cli::Cut {text max} {
+    set t [harness::u::line $text 100000]
+    if {[string length $t] <= $max} { return $t }
+    set c [string range $t 0 [expr {$max - 1}]]
+    set i [string last " " $c]
+    if {$i > $max / 2} { set c [string range $c 0 [expr {$i - 1}]] }
+    return "$c ..."
+}
+
+proc harness::cli::Short {m {usd ""}} {
+    set s "[dict get $m id] [dict get $m state] [dict get $m level] turns [dict get $m turns]/[dict get $m max_turns] tokens [dict get $m tokens] ([Tok $m])"
+    if {$usd ne ""} { append s " \$$usd" }
+    append s " [dict get $m model] [dict get $m dir]"
     if {[dict get $m question] ne ""} {
-        append s " | asks: [harness::u::line [dict get $m question] 200]"
+        append s " | asks: [Cut [dict get $m question] 200]"
     } elseif {[dict get $m reason] ne ""} {
-        append s " | [harness::u::line [dict get $m reason] 120]"
+        append s " | [Cut [dict get $m reason] 120]"
     }
     return $s
+}
+
+# The cost dict of the API as a Markdown table.
+proc harness::cli::CostTable {c} {
+    set lines [list "| Item | Tokens | USD |" "|---|---:|---:|"]
+    set names {in input out output cache_read "cache read" cache_write "cache write"}
+    foreach r [dict get $c rows] {
+        lappend lines "| [dict get $names [dict get $r kind]] | [dict get $r tokens] | [format %.4f [dict get $r usd]] |"
+    }
+    lappend lines "| **Total** | | **[format %.4f [dict get $c usd]]** |"
+    lappend lines ""
+    lappend lines "| Model calls | Wall time | In model calls | In tools |"
+    lappend lines "|---:|---:|---:|---:|"
+    lappend lines "| [dict get $c calls] | [Dur [dict get $c wall_ms]] | [Dur [dict get $c model_ms]] | [Dur [dict get $c tool_ms]] |"
+    if {![dict get $c priced]} { lappend lines "" "No price for the model [dict get $c model] in config.json." }
+    join $lines \n
+}
+
+proc harness::cli::Dur {ms} {
+    set s [expr {$ms / 1000}]
+    if {$s < 60} { return "${s} s" }
+    if {$s < 3600} { return "[expr {$s / 60}] min [expr {$s % 60}] s" }
+    return "[expr {$s / 3600}] h [expr {$s % 3600 / 60}] min"
 }
 
 proc harness::cli::Entry {e full} {
@@ -117,7 +206,27 @@ proc harness::cli::run {plan {stdin ""}} {
     switch [dict get $plan cmd] {
         start {
             set brief [harness::u::slurp [dict get $plan brief]]
-            set body [list model [harness::u::js [dict get $plan model]] dir [harness::u::js [file normalize [dict get $plan dir]]] brief [harness::u::js $brief]]
+            set dir [file normalize [dict get $plan dir]]
+            set body {}
+            if {[dict exists $plan clone]} {
+                set src [dict get $plan clone]
+                if {[file isdirectory $src]} { set src [file normalize $src] }
+                set seed [expr {[dict exists $plan seed-cache] ? [dict get $plan seed-cache] : ""}]
+                lappend body base [harness::u::js [Clone $src $dir [dict get $plan branch] $seed]]
+            }
+            lappend body model [harness::u::js [dict get $plan model]] dir [harness::u::js $dir] brief [harness::u::js $brief]
+            foreach {k key} {idle-timeout idle_timeout exec-timeout exec_timeout mem mem} {
+                if {[dict exists $plan $k]} { lappend body $key [harness::u::jn [dict get $plan $k]] }
+            }
+            if {[dict exists $plan write]} {
+                lappend body write [harness::u::jl [lmap p [dict get $plan write] { harness::u::js [file normalize $p] }]]
+            }
+            foreach {k key} {env env check checks} {
+                if {[dict exists $plan $k]} {
+                    set d [Pairs [dict get $plan $k]]
+                    lappend body $key [ztcl::json object {*}[concat {*}[lmap {a b} $d { list $a [harness::u::js $b] }]]]
+                }
+            }
             foreach {k key} {isolation level run run max-turns max_turns max-tokens max_tokens max-out max_out} {
                 if {[dict exists $plan $k]} {
                     set v [dict get $plan $k]
@@ -130,8 +239,45 @@ proc harness::cli::run {plan {stdin ""}} {
         }
         list {
             set out {}
-            foreach m [dict get [call $st GET /api/agents] agents] { lappend out [Short $m] }
+            foreach m [dict get [call $st GET /api/agents] agents] {
+                set c [call $st GET /api/agents/[dict get $m id]/cost]
+                lappend out [Short $m [expr {[dict get $c priced] ? [format %.2f [dict get $c usd]] : ""}]]
+            }
             return [join $out \n]
+        }
+        ask {
+            set m [call $st GET /api/agents/[lindex $a 0]]
+            if {[dict get $m question] eq ""} { return "[dict get $m id] [dict get $m state]: no question" }
+            return [harness::u::text [dict get $m question]]
+        }
+        interrupt {
+            return [Short [call $st POST /api/agents/[lindex $a 0]/interrupt]]
+        }
+        cost {
+            return [CostTable [call $st GET /api/agents/[lindex $a 0]/cost]]
+        }
+        diff {
+            set m [call $st GET /api/agents/[lindex $a 0]]
+            set d [dict get $m dir]
+            set base [dict get $m base]
+            if {$base eq ""} { set base [string trim [exec git -C $d rev-list --max-parents=0 HEAD]] }
+            set out [exec git -C $d diff --stat $base 2>@1]
+            append out \n[exec git -C $d status --short 2>@1]
+            append out \n[exec git -C $d diff $base 2>@1]
+            return [string trim $out]
+        }
+        tail {
+            set id [lindex $a 0]
+            set since [expr {[dict exists $plan since] ? [dict get $plan since] : 0}]
+            while 1 {
+                set r [call $st GET /api/agents/$id/read?since=$since&wait=25]
+                foreach e [dict get $r entries] {
+                    puts [Entry $e 0]
+                    set since [dict get $e n]
+                }
+                flush stdout
+                if {[dict get $r state] in {capped stopped}} { return "[dict get $r state]" }
+            }
         }
         send {
             set id [lindex $a 0]
@@ -142,6 +288,10 @@ proc harness::cli::run {plan {stdin ""}} {
         read {
             set id [lindex $a 0]
             set since [expr {[dict exists $plan since] ? [dict get $plan since] : 0}]
+            if {[dict exists $plan json]} {
+                lassign [Link $st] port token
+                return [dict get [harness::http::request 127.0.0.1 $port GET /api/agents/$id/read?since=$since [list Authorization "Bearer $token"]] body]
+            }
             set r [call $st GET /api/agents/$id/read?since=$since]
             set full [dict exists $plan full]
             return [join [lmap e [dict get $r entries] { Entry $e $full }] \n]

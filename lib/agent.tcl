@@ -4,16 +4,25 @@
 # calls in a coroutine of the event loop, so many agents run at one time
 # in one process. Each wait (a model call, a command) yields.
 #
-# The states: running (the loop works), waiting (the agent needs input:
-# it ended its turn, it asked the coordinator, or the daemon restarted),
-# stopped (by a stop), and ended (a cap or a fault). Only running and
-# waiting go on.
+# The states:
+#   running  the loop works.
+#   asks     the agent called ask_coordinator; `question` holds it.
+#   done     the agent called finish; `report` holds its report.
+#   stalled  the agent gave no tool call in its last replies (see Nudge).
+#   failed   a model call failed, or the loop had a fault.
+#   capped   the cap of turns or tokens is reached.
+#   stopped  by a stop.
+# A text of `send` makes asks, done, stalled, and failed run again.
+# capped and stopped are the end.
 #
 # Each agent has a folder of the state folder: meta.json (the dict of
 # `meta`), messages.jsonl (the messages of the Converse API, one for each
 # line), transcript.jsonl (one entry for each line: n, t, kind, text),
-# and brief.txt. A restart reads them again: a running agent becomes
-# waiting, and its next input goes on from its messages.
+# and brief.txt. A restart reads them again, and a running agent goes on
+# from its saved messages: a tool call that was in flight gets the
+# result "interrupted by a restart of the daemon" (its effects can be
+# there), and the results of the same reply that were not saved yet are
+# lost in the same way.
 #
 # A message of the coordinator goes to the model as text. No code here
 # runs it as a command.
@@ -27,10 +36,17 @@ namespace eval harness::agent {
     variable Iso
     variable Await
     variable Waiters
-    variable system {You are a coding agent. You work only in your work folder, with your tools. Paths are relative to the work folder. Keep each answer short. When you need a decision or facts that you do not have, call ask_coordinator. When the work is done, give a short summary of the result and end your turn.}
+    variable system {You are a coding agent. You work only in your work folder, with your tools. Paths are relative to the work folder. Act only through tool calls: a tool call written as text does nothing. Keep each input of a tool small: write a large file in parts with write_file and edit_file. Keep each answer short. When you need a decision or facts that you do not have, call ask_coordinator. When the work is done, call finish with your report.}
+    # The replies with no tool call in a row before the state stalled.
+    variable maxNudges 3
     variable metaSchema {object {id string model string dir string level string net bool run string
-        state string reason string question string turns int max_turns int tokens int max_tokens int
-        max_out int in int out int cache_read int cache_write int created int seq int}}
+        state string reason string question string report string turns int max_turns int tokens int max_tokens int
+        max_out int in int out int cache_read int cache_write int created int updated int seq int
+        nudges int model_ms int tool_ms int idle_timeout int exec_timeout int mem string
+        write string env string checks string base string}}
+    variable resumable {asks done stalled failed}
+    variable defaults {level none net 0 run off max_turns 40 max_tokens 400000 max_out 4096
+        idle_timeout 300 exec_timeout 1800 mem "" write {} env {} checks {} base ""}
 }
 
 proc harness::agent::Dir {id} {
@@ -59,15 +75,30 @@ proc harness::agent::init {stateRoot} {
             puts stderr "skip the agent $id: $e"
             continue
         }
-        set A($id) [dict merge {cache_read 0 cache_write 0} $m]
+        set A($id) [dict merge {cache_read 0 cache_write 0 report "" updated 0 nudges 0 model_ms 0 tool_ms 0
+            idle_timeout 300 exec_timeout 1800 mem "" write {} env {} checks {} base ""} $m]
+        # The states of version 0.
+        switch [dict get $A($id) state] {
+            waiting { dict set A($id) state [expr {[dict get $A($id) question] ne "" ? "asks" : "stalled"}] }
+            ended { dict set A($id) state capped }
+        }
         set M($id) $msgs
-        if {[dict get $m state] eq "running"} {
-            dict set A($id) state waiting
-            dict set A($id) reason "the daemon restarted"
-            Log $id state "waiting: the daemon restarted"
-            SaveMeta $id
+        if {[dict get $A($id) state] eq "running"} {
+            Log $id state "running: the daemon restarted; the loop goes on from the saved messages"
+            after 0 [list harness::agent::Resume $id]
         }
     }
+}
+
+# Goes on with a running agent after a restart. Each open tool use of
+# the last reply gets the result "interrupted by a restart".
+proc harness::agent::Resume {id} {
+    variable A
+    if {[catch {Reopen $id} e]} {
+        Finish $id failed "the isolation level is absent: $e"
+        return
+    }
+    coroutine [Co $id] harness::agent::Loop $id "" restart
 }
 
 proc harness::agent::exists {id} {
@@ -123,38 +154,63 @@ proc harness::agent::read {id since} {
     return $out
 }
 
-proc harness::agent::NextId {} {
+# The next id. With PEEK 1, the id stays free.
+proc harness::agent::NextId {{peek 0}} {
     variable root
     set f [file join $root next-id]
     set n 1
     if {[file exists $f]} { set n [string trim [harness::u::slurp $f]] }
-    harness::u::spit $f [expr {$n + 1}]
+    if {!$peek} { harness::u::spit $f [expr {$n + 1}] }
     return a$n
 }
 
 # Starts an agent. OPTS: model, dir, brief, level, net, run (off, all, or
-# a list of words), max_turns, max_tokens, max_out. Gives the id. The
-# start fails when the folder or the isolation level is absent.
+# a list of words), max_turns, max_tokens, max_out, idle_timeout and
+# exec_timeout (s for one command; 0 for none), mem (bytes for the
+# commands at the level process), write (more writable paths), env (a
+# dict for the commands), checks (a dict NAME COMMAND), and base (the
+# start commit). Gives the id. The start fails when the folder or the
+# isolation level is absent, or when the git folder of the work folder
+# is outside the writable paths.
 proc harness::agent::start {opts} {
     variable A
     variable M
     variable Iso
+    variable defaults
     foreach k {model dir brief} {
         if {![dict exists $opts $k] || [string trim [dict get $opts $k]] eq ""} { error "the start needs $k" }
     }
-    set o [dict merge {level none net 0 run off max_turns 40 max_tokens 400000 max_out 4096} $opts]
+    set o [dict merge $defaults $opts]
     set dir [harness::paths::root [dict get $o dir]]
     foreach k {max_turns max_tokens max_out} {
         if {![string is integer -strict [dict get $o $k]] || [dict get $o $k] < 1} { error "$k must be a number above 0" }
     }
-    set run [dict get $o run]
-    set iso [harness::isolate::open [dict get $o level] $dir [string is true [dict get $o net]] [expr {$run eq "off" ? "all" : $run}]]
-    set id [NextId]
-    file mkdir [Dir $id]
+    foreach k {idle_timeout exec_timeout} {
+        if {![string is integer -strict [dict get $o $k]] || [dict get $o $k] < 0} { error "$k must be a number of seconds, 0 or more" }
+    }
+    if {[dict get $o mem] ne "" && (![string is integer -strict [dict get $o mem]] || [dict get $o mem] < 1)} { error "mem must be a number of bytes" }
+    if {[catch {dict size [dict get $o env]}] || [catch {dict size [dict get $o checks]}]} { error "env and checks must be dicts" }
+    dict for {k v} [dict get $o env] { if {![regexp {^[A-Za-z_][A-Za-z0-9_]*$} $k]} { error "a bad variable name \"$k\"" } }
+    dict for {k v} [dict get $o checks] { if {![regexp {^[A-Za-z0-9_.-]{1,32}$} $k] || [string trim $v] eq ""} { error "a bad check \"$k\"" } }
+    set write [lmap p [dict get $o write] { harness::paths::root $p }]
+    dict set o write $write
+    if {[dict get $o level] ne "none"} { GitCheck $dir $write [dict get $o level] }
+    # The scratch folder holds the output of a running command. The id
+    # is taken only when the isolation opens.
+    set id [NextId 1]
+    file mkdir [file join [Dir $id] run]
+    if {[catch {harness::isolate::open [dict get $o level] $dir [string is true [dict get $o net]] [Mode [dict get $o run]] \
+            [dict replace [IsoOpts $o] scratch [file join [Dir $id] run]]} iso]} {
+        file delete -force [Dir $id]
+        error $iso
+    }
+    NextId
     set A($id) [dict create id $id model [dict get $o model] dir $dir level [dict get $o level] \
-        net [string is true [dict get $o net]] run $run state running reason "" question "" turns 0 \
+        net [string is true [dict get $o net]] run [dict get $o run] state running reason "" question "" report "" turns 0 \
         max_turns [dict get $o max_turns] tokens 0 max_tokens [dict get $o max_tokens] \
-        max_out [dict get $o max_out] in 0 out 0 cache_read 0 cache_write 0 created [harness::u::now] seq 0]
+        max_out [dict get $o max_out] in 0 out 0 cache_read 0 cache_write 0 created [harness::u::now] \
+        updated [harness::u::now] seq 0 nudges 0 model_ms 0 tool_ms 0]
+    foreach k {idle_timeout exec_timeout mem write env checks base} { dict set A($id) $k [dict get $o $k] }
     set M($id) {}
     set Iso($id) $iso
     harness::u::spit [file join [Dir $id] brief.txt] [dict get $o brief] 0o600
@@ -174,14 +230,15 @@ proc harness::agent::send {id text {from cli}} {
     variable Await
     if {[string trim $text] eq ""} { error "an empty message" }
     set st [dict get $A($id) state]
-    if {$st in {stopped ended}} { error "the agent $id is $st" }
+    if {$st in {stopped capped}} { error "the agent $id is $st" }
     Log $id user "$from: $text"
     set co [Co $id]
-    if {$st eq "waiting"} {
+    variable resumable
+    if {$st in $resumable} {
         if {[llength [info commands $co]] == 0} {
             # After a restart: a new loop goes on from the messages.
             if {[catch {Reopen $id} e]} {
-                End $id "the isolation level is absent: $e"
+                Finish $id failed "the isolation level is absent: $e"
                 return
             }
             SetState $id running
@@ -203,18 +260,67 @@ proc harness::agent::Reopen {id} {
     variable Iso
     if {[info exists Iso($id)]} return
     set m $A($id)
-    set run [dict get $m run]
-    set Iso($id) [harness::isolate::open [dict get $m level] [dict get $m dir] [dict get $m net] [expr {$run eq "off" ? "all" : $run}]]
+    file mkdir [file join [Dir $id] run]
+    set Iso($id) [harness::isolate::open [dict get $m level] [dict get $m dir] [dict get $m net] [Mode [dict get $m run]] \
+        [dict replace [IsoOpts $m] scratch [file join [Dir $id] run]]]
+}
+
+proc harness::agent::Mode {run} { expr {$run eq "off" ? "all" : $run} }
+
+proc harness::agent::IsoOpts {o} {
+    dict create write [dict get $o write] env [dict get $o env] mem [dict get $o mem] \
+        idle [dict get $o idle_timeout] limit [dict get $o exec_timeout]
+}
+
+# A work folder that is a git worktree has its git folder outside: a
+# commit then fails in the sandbox. The start fails with the reason
+# unless WRITE has the git folders.
+proc harness::agent::GitCheck {dir write level} {
+    set g [file join $dir .git]
+    if {![file isfile $g]} return
+    if {![regexp {^gitdir:\s*(\S.*?)\s*$} [string trim [harness::u::slurp $g]] -> gd]} return
+    if {[file pathtype $gd] ne "absolute"} { set gd [file join $dir $gd] }
+    set need [list [harness::paths::real $gd]]
+    set cf [file join $gd commondir]
+    if {[file exists $cf]} {
+        set c [string trim [harness::u::slurp $cf]]
+        if {[file pathtype $c] ne "absolute"} { set c [file join $gd $c] }
+        lappend need [harness::paths::real $c]
+    }
+    set missing {}
+    foreach n $need {
+        set inside 0
+        foreach w [list $dir {*}$write] {
+            if {$n eq $w || [string match $w/* $n]} { set inside 1 }
+        }
+        if {!$inside} { lappend missing $n }
+    }
+    if {[llength $missing]} {
+        error "the work folder is a git worktree, and its git folders are outside it: [join $missing {, }]. A commit fails at the level $level. Use --clone, or give --write for each of these folders (they hold each branch of the repository)"
+    }
 }
 
 proc harness::agent::stop {id} {
     variable A
     set st [dict get $A($id) state]
-    if {$st in {stopped ended}} return
+    if {$st in {stopped capped}} return
     Finish $id stopped "stopped by a request"
 }
 
-proc harness::agent::End {id reason} { Finish $id ended $reason }
+# Stops the command that the agent runs now; the agent goes on, and the
+# tool result says that the coordinator stopped it. Gives 0 when no
+# command runs.
+proc harness::agent::interrupt {id} {
+    variable A
+    if {[dict get $A($id) state] ne "running"} { return 0 }
+    set co [Co $id]
+    if {![info exists ::harness::isolate::busy($co)] || $::harness::isolate::busy($co) eq ""} { return 0 }
+    Log $id state "interrupt: the coordinator stops the running command"
+    harness::isolate::kill $co "stopped by the coordinator"
+    return 1
+}
+
+proc harness::agent::End {id reason} { Finish $id capped $reason }
 
 proc harness::agent::Finish {id state reason} {
     variable A
@@ -227,6 +333,7 @@ proc harness::agent::Finish {id state reason} {
     dict set A($id) state $state
     dict set A($id) reason $reason
     dict set A($id) question ""
+    dict set A($id) updated [harness::u::now]
     SaveMeta $id
     Log $id state "$state: $reason"
     # A coroutine cannot delete itself while it runs: the next event does.
@@ -242,6 +349,7 @@ proc harness::agent::SetState {id state {reason ""} {question ""}} {
     dict set A($id) state $state
     dict set A($id) reason $reason
     dict set A($id) question $question
+    dict set A($id) updated [harness::u::now]
     SaveMeta $id
     Notify $id
 }
@@ -291,7 +399,7 @@ proc harness::agent::Result {useId ok text} {
 # Adds the next user message: the held tool results, an answer or a note
 # for each other open tool use, the texts that came while the agent ran,
 # and INPUT.
-proc harness::agent::AddUser {id input} {
+proc harness::agent::AddUser {id input {why ""}} {
     variable M
     variable P
     variable H
@@ -308,6 +416,10 @@ proc harness::agent::AddUser {id input} {
         if {$name eq "ask_coordinator" && $input ne ""} {
             lappend blocks [Result $useId 1 "The answer of the coordinator: $input"]
             set answered 1
+        } elseif {$name eq "finish"} {
+            lappend blocks [Result $useId 1 "The report is with the coordinator."]
+        } elseif {$why eq "restart"} {
+            lappend blocks [Result $useId 0 "interrupted by a restart of the daemon: the call may have run in part; check its effects"]
         } else {
             lappend blocks [Result $useId 0 "not run: the call was interrupted"]
         }
@@ -335,15 +447,15 @@ proc harness::agent::AddUser {id input} {
 # a coroutine from the event loop inside such a catch ends the process.
 # So the loop has no catch around it. An error of the loop goes to
 # `bgerror`, and Reap ends each running agent whose loop is gone.
-proc harness::agent::Loop {id input} {
-    Run $id $input
+proc harness::agent::Loop {id input {why ""}} {
+    Run $id $input $why
 }
 
 proc harness::agent::Reap {msg} {
     variable A
     foreach id [array names A] {
         if {[dict get $A($id) state] eq "running" && [llength [info commands [Co $id]]] == 0} {
-            End $id "fault: [harness::u::line $msg 300]"
+            Finish $id failed "fault: [harness::u::line $msg 300]"
         }
     }
 }
@@ -353,7 +465,40 @@ proc ::bgerror {msg} {
     catch {harness::agent::Reap $msg}
 }
 
-proc harness::agent::Run {id input} {
+# A reply with no tool call: an empty reply, a tool call written as
+# text, or text only. The agent gets a note and goes on, up to
+# maxNudges replies in a row; then its state is stalled. Gives 1 when
+# the loop goes on. An empty reply is not kept: the Converse API takes
+# no message with no content.
+proc harness::agent::Nudge {id r} {
+    variable A
+    variable M
+    variable maxNudges
+    set text [join [dict get $r texts] \n]
+    if {[string trim $text] eq ""} {
+        set kind empty
+        set note "Your last reply was empty. Go on with a tool call. Keep the input of each call small."
+    } elseif {[regexp {"(name|tool|toolName|function)"\s*:\s*"(read_file|write_file|edit_file|list_files|search|run|check|finish|ask_coordinator)"} $text]
+              || [regexp {<(tool_call|function_call|invoke)\M} $text]} {
+        set kind text-call
+        set note "Your last reply had a tool call written as text, which does nothing. Call the tool itself. Keep the input small: write a large file in parts (write_file, then edit_file)."
+        lappend M($id) [dict get $r message]
+    } else {
+        set kind text
+        set note "Your last reply had no tool call. If the work is done, call finish with your report. If you need a decision, call ask_coordinator. Else go on with a tool call."
+        lappend M($id) [dict get $r message]
+    }
+    dict incr A($id) nudges
+    if {[dict get $A($id) nudges] > $maxNudges} {
+        SaveMessages $id
+        return 0
+    }
+    Log $id note "$kind reply ([dict get $A($id) nudges]/$maxNudges): the agent gets a note and goes on"
+    AddUser $id $note
+    return 1
+}
+
+proc harness::agent::Run {id input {why ""}} {
     variable A
     variable M
     variable H
@@ -361,7 +506,8 @@ proc harness::agent::Run {id input} {
     variable Await
     variable system
     while 1 {
-        AddUser $id $input
+        AddUser $id $input $why
+        set why ""
         while 1 {
             set m $A($id)
             if {[dict get $m turns] >= [dict get $m max_turns]} {
@@ -373,13 +519,15 @@ proc harness::agent::Run {id input} {
                 return
             }
             set req [dict create system $system messages $M($id) \
-                tools [harness::tools::config [expr {[dict get $m run] ne "off"}]] \
+                tools [harness::tools::config [expr {[dict get $m run] ne "off"}] [dict keys [dict get $m checks]]] \
                 maxTokens [dict get $m max_out] turn [dict get $m turns] dir [Dir $id]]
+            set t0 [clock milliseconds]
             set r [harness::provider::call [dict get $m model] $req]
+            dict incr A($id) model_ms [expr {[clock milliseconds] - $t0}]
             dict incr A($id) turns
             if {![dict get $r ok]} {
                 Log $id error [dict get $r error]
-                SetState $id waiting "the model call failed: send a text to try again"
+                SetState $id failed "the model call failed: send a text to try again"
                 break
             }
             # The token cap counts each token of the call: the input, the
@@ -388,15 +536,22 @@ proc harness::agent::Run {id input} {
                 dict incr A($id) $k [dict get $r $k]
                 dict incr A($id) tokens [dict get $r $k]
             }
+            foreach t [dict get $r texts] { Log $id agent $t }
+            if {[llength [dict get $r uses]] == 0} {
+                if {[Nudge $id $r]} {
+                    SaveMeta $id
+                    continue
+                }
+                SetState $id stalled "no tool call in [dict get $A($id) nudges] replies in a row: send a text to go on"
+                break
+            }
+            dict set A($id) nudges 0
             lappend M($id) [dict get $r message]
             SaveMessages $id
             SaveMeta $id
-            foreach t [dict get $r texts] { Log $id agent $t }
-            if {[llength [dict get $r uses]] == 0} {
-                SetState $id waiting "the agent ended its turn"
-                break
-            }
             set question ""
+            set report ""
+            set finished 0
             foreach u [dict get $r uses] {
                 lassign $u useId name in
                 if {$name eq "ask_coordinator"} {
@@ -405,17 +560,30 @@ proc harness::agent::Run {id input} {
                     append question $q
                     continue
                 }
+                if {$name eq "finish"} {
+                    set report [expr {[dict exists $in report] ? [dict get $in report] : ""}]
+                    Log $id report $report
+                    set finished 1
+                    continue
+                }
                 Log $id tool "$name [harness::u::line [ztcl::json encode -auto $in] 300]"
+                set t1 [clock milliseconds]
                 if {$name eq "run" && [dict get $A($id) run] eq "off"} {
                     set t [dict create ok 0 text "error: the run tool is off for this agent"]
                 } else {
-                    set t [harness::tools::call [dict get $A($id) dir] $Iso($id) $name $in]
+                    set t [harness::tools::call [dict get $A($id) dir] $Iso($id) $name $in [dict get $A($id) checks]]
                 }
+                dict incr A($id) tool_ms [expr {[clock milliseconds] - $t1}]
                 Log $id result "[expr {[dict get $t ok] ? "ok" : "fail"}]: [dict get $t text]"
                 lappend H($id) $useId [Result $useId [dict get $t ok] [dict get $t text]]
             }
             if {$question ne ""} {
-                SetState $id waiting "the agent asks the coordinator" $question
+                SetState $id asks "the agent asks the coordinator" $question
+                break
+            }
+            if {$finished} {
+                dict set A($id) report $report
+                SetState $id done "the agent gave its report"
                 break
             }
             AddUser $id ""

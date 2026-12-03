@@ -115,13 +115,14 @@ proc harness::provider::Reply {out} {
 
 # A step of the fake script is an object with the optional keys text,
 # tools (a list of {name, input}), in, out, delay (ms), and error. Past
-# the end of the script, each reply is the text "done." with no tool.
+# the end of the script, each reply is the text "done." and a call of
+# finish with the report "done.".
 proc harness::provider::Fake {path req} {
     if {[catch {
         set steps [ztcl::json parse -typed [harness::u::slurp $path]]
         set n [dict get $req turn]
         set step [harness::u::tget $steps $n]
-        if {$step eq ""} { set step {object {text {string done.}}} }
+        if {$step eq ""} { set step [ztcl::json parse -typed {{"text":"done.","tools":[{"name":"finish","input":{"report":"done."}}]}}] }
         set delay [harness::u::tval [harness::u::tget $step delay]]
     } e]} { return [Fail "the fake script: $e"] }
     after [expr {$delay eq "" ? 1 : $delay}] [list [info coroutine]]

@@ -64,26 +64,45 @@ proc harness::isolate::check {level} {
 # Makes the handle of one agent. DIR is the normalized work folder, NET is
 # 1 when the commands can reach the network, and MODE is `all` or a list
 # of the first words that the run tool allows.
-proc harness::isolate::open {level dir net mode} {
+# Opens a handle. OPTS (all optional): write (more writable paths),
+# env (a dict of variables for the commands), mem (the memory of the
+# commands in bytes, for the level process), scratch (a folder of the
+# state for the output of a command; the level process needs it to see
+# the output while the command runs), idle (s with no output before a
+# kill, 0 for none), and limit (s of one command, 0 for none).
+proc harness::isolate::open {level dir net mode {opts {}}} {
+    variable seq
     set why [check $level]
     if {$why ne ""} { error $why }
-    set h [dict create level $level dir $dir net $net mode $mode thread ""]
+    set o [dict merge {write {} env {} mem "" scratch "" idle 0 limit 0} $opts]
+    set h [dict merge $o [dict create level $level dir $dir net $net mode $mode key h[incr seq]]]
     if {$level eq "process"} {
-        set caps {exec channels file}
-        if {$net} { lappend caps socket }
-        dict set h thread [thread::create -isolation process -files host -caps $caps -write [list $dir]]
+        variable T
+        set T([dict get $h key]) [NewThread $h]
     }
     return $h
 }
 
-proc harness::isolate::close {h} {
-    if {[dict get $h thread] ne ""} { catch {thread::release [dict get $h thread]} }
+proc harness::isolate::NewThread {h} {
+    set caps {exec channels file}
+    if {[dict get $h net]} { lappend caps socket }
+    set write [list [dict get $h dir] {*}[dict get $h write]]
+    if {[dict get $h scratch] ne ""} { lappend write [dict get $h scratch] }
+    set mem {}
+    if {[dict get $h mem] ne ""} { set mem [list -memory [dict get $h mem]] }
+    thread::create -isolation process -files host -caps $caps -write $write {*}$mem
 }
 
-# The argument list of the shell for COMMAND in DIR. With a list of
-# allowed words, the command is words with no shell syntax, and its first
-# word must be in the list.
-proc harness::isolate::argv {h command dir} {
+proc harness::isolate::close {h} {
+    variable T
+    set k [dict get $h key]
+    if {[info exists T($k)]} {
+        catch {thread::release $T($k)}
+        unset T($k)
+    }
+}
+
+proc harness::isolate::argv {h command dir {marker sh}} {
     variable vmPre
     set mode [dict get $h mode]
     set sh /bin/sh
@@ -92,15 +111,30 @@ proc harness::isolate::argv {h command dir} {
         set sh /bin/busybox
         set pre $vmPre
     }
+    # On the host, each command is the leader of its own process group
+    # (setsid), with a marker as $0, so that a stop or a timeout can find
+    # it in /proc and kill the whole group. The variables of `env` go
+    # first.
+    set lead {}
+    if {$sh eq "/bin/sh"} {
+        set lead [list /usr/bin/setsid -w]
+        if {[dict size [dict get $h env]] > 0} {
+            lappend lead /usr/bin/env
+            dict for {k v} [dict get $h env] { lappend lead $k=$v }
+        }
+        lappend lead /bin/sh
+    } else {
+        set lead [list /bin/busybox sh]
+    }
     if {$mode eq "all"} {
-        return [list {*}[expr {$sh eq "/bin/sh" ? "/bin/sh" : "/bin/busybox sh"}] -c "$pre cd -- \"\$1\" && eval \"\$2\"" sh $dir $command]
+        return [list {*}$lead -c "$pre cd -- \"\$1\" && eval \"\$2\"" $marker $dir $command]
     }
     set words [regexp -all -inline {\S+} $command]
     if {[llength $words] == 0} { error "an empty command" }
     if {[lindex $words 0] ni $mode} {
         error "the run tool of this agent allows only: [join $mode { }]"
     }
-    list {*}[expr {$sh eq "/bin/sh" ? "/bin/sh" : "/bin/busybox sh"}] -c "$pre cd -- \"\$1\" && shift && \"\$@\"" sh $dir {*}$words
+    list {*}$lead -c "$pre cd -- \"\$1\" && shift && \"\$@\"" $marker $dir {*}$words
 }
 
 # Runs COMMAND. Must run in a coroutine; it yields until the end. It
@@ -108,17 +142,19 @@ proc harness::isolate::argv {h command dir} {
 # span a `yield` (see docs/dev/design.md), so this proc never throws.
 proc harness::isolate::run {h command} {
     variable outMax
+    variable seq
     set level [dict get $h level]
     set dir [expr {$level eq "vm" ? "/mnt/share" : [dict get $h dir]}]
-    if {[catch {argv $h $command $dir} cmd]} {
+    set marker harness-run-[pid]-[incr seq]
+    if {[catch {argv $h $command $dir $marker} cmd]} {
         return [dict create code 126 output "error: $cmd"]
     }
     switch $level {
         none {
-            set r [Pipe [list {*}$cmd < /dev/null 2>@1]]
+            set r [Pipe [list {*}$cmd < /dev/null 2>@1] host $marker $h]
         }
         process {
-            set r [Thread [dict get $h thread] $cmd]
+            set r [Thread $h $cmd $marker]
         }
         vm {
             variable vmMemory
@@ -135,7 +171,7 @@ proc harness::isolate::run {h command} {
             } e]} {
                 return [dict create code 127 output "error: the guest did not start: $e"]
             }
-            set r [Pipe [list -vm $vm {*}$cmd < /dev/null 2>@1] vm $vm]
+            set r [Pipe [list -vm $vm {*}$cmd < /dev/null 2>@1] vm $vm $h]
             catch {ztcl::vm delete $vm}
         }
     }
@@ -147,19 +183,79 @@ proc harness::isolate::run {h command} {
     return $r
 }
 
+# The state of the command of a coroutine: busy(CO) is {kind channel
+# extra}, Seen(CO) the time of the last output, Start(CO) its start, and
+# Why(CO) the reason of a kill. A watch runs each second.
+proc harness::isolate::Begin {kind w extra h} {
+    variable Seen
+    variable Start
+    variable Why
+    variable Watch
+    set co [info coroutine]
+    Running [list $kind $w $extra]
+    set Seen($co) [clock milliseconds]
+    set Start($co) $Seen($co)
+    unset -nocomplain Why($co)
+    set Watch($co) [after 1000 [list harness::isolate::Watch $co [dict get $h idle] [dict get $h limit]]]
+}
+
+proc harness::isolate::Done {} {
+    variable Seen
+    variable Start
+    variable Watch
+    variable Why
+    set co [info coroutine]
+    if {[info exists Watch($co)]} { after cancel $Watch($co) }
+    unset -nocomplain Watch($co) Seen($co) Start($co)
+    Running ""
+    set why ""
+    if {[info exists Why($co)]} { set why $Why($co); unset Why($co) }
+    return $why
+}
+
+proc harness::isolate::Watch {co idle limit} {
+    variable Seen
+    variable Start
+    variable Watch
+    variable busy
+    if {![info exists Start($co)]} return
+    lassign $busy($co) kind w
+    if {$kind eq "file"} {
+        # The output file of a process thread: a new size is new output.
+        if {![catch {file size $w} n] && (![info exists ::harness::isolate::Size($co)] || $n != $::harness::isolate::Size($co))} {
+            set ::harness::isolate::Size($co) $n
+            set Seen($co) [clock milliseconds]
+        }
+    }
+    set now [clock milliseconds]
+    if {$idle > 0 && $now - $Seen($co) > $idle * 1000} {
+        kill $co "stopped: no output for $idle s (the idle timeout)"
+        return
+    }
+    if {$limit > 0 && $now - $Start($co) > $limit * 1000} {
+        kill $co "stopped: the command ran for $limit s (the time limit)"
+        return
+    }
+    set Watch($co) [after 1000 [list harness::isolate::Watch $co $idle $limit]]
+}
+
 # Runs a pipeline of the host (or of a guest, with -isolation vm) with
 # the output on a channel, and yields until its end.
-proc harness::isolate::Pipe {cmd {kind host} {extra ""}} {
+proc harness::isolate::Pipe {cmd kind extra h} {
+    variable Seen
     if {[catch {::open |$cmd r} ch]} {
         return [dict create code 127 output "error: $ch"]
     }
     fconfigure $ch -blocking 0 -translation binary
     fileevent $ch readable [list [info coroutine]]
     set out ""
-    harness::isolate::Running [list $kind $ch $extra]
+    Begin $kind $ch $extra $h
+    set co [info coroutine]
     while 1 {
         yield
-        append out [read $ch]
+        set got [read $ch]
+        if {$got ne ""} { set Seen($co) [clock milliseconds] }
+        append out $got
         if {[eof $ch]} break
     }
     fileevent $ch readable {}
@@ -168,36 +264,56 @@ proc harness::isolate::Pipe {cmd {kind host} {extra ""}} {
     if {[catch {::close $ch} e o]} {
         set ec [dict get $o -errorcode]
         set code [expr {[lindex $ec 0] eq "CHILDSTATUS" ? [lindex $ec 2] : 1}]
-        if {[lindex $ec 0] ni {CHILDSTATUS NONE}} { append out "\n$e" }
+        set why0 [expr {[info exists ::harness::isolate::Why([info coroutine])]}]
+        if {[lindex $ec 0] ni {CHILDSTATUS NONE} && !$why0} { append out "\n$e" }
     }
-    harness::isolate::Running ""
+    set why [Done]
+    if {$why ne ""} { set out [string trimleft "[string trimright $out \n]\n$why" \n]; set code 137 }
     dict create code $code output [encoding convertfrom utf-8 $out]
 }
 
 # Sends the command to the process thread and yields until its answer.
-proc harness::isolate::Thread {t cmd} {
+# The output goes to a file of the scratch folder, so that the watch sees
+# it grow.
+proc harness::isolate::Thread {h cmd marker} {
     variable seq
+    variable T
+    set t $T([dict get $h key])
     set var ::harness::isolate::res[incr seq]
-    set script [list apply {{cmd} {
-        set code [catch {exec {*}$cmd < /dev/null 2>@1} out o]
+    set out ""
+    if {[dict get $h scratch] ne ""} { set out [file join [dict get $h scratch] $marker.out] }
+    set script [list apply {{cmd out} {
+        if {$out eq ""} {
+            set code [catch {exec {*}$cmd < /dev/null 2>@1} text o]
+        } else {
+            set code [catch {exec {*}$cmd < /dev/null >& $out} text o]
+            set f [open $out rb]
+            set text [read $f]
+            close $f
+            file delete $out
+        }
         if {$code} {
             set ec [dict get $o -errorcode]
             set code [expr {[lindex $ec 0] eq "CHILDSTATUS" ? [lindex $ec 2] : 1}]
-            if {[lindex $ec 0] eq "CHILDSTATUS"} { regsub {\nchild process exited abnormally$} $out "" out }
+            if {[lindex $ec 0] eq "CHILDSTATUS"} { regsub {\nchild process exited abnormally$} $text "" text }
         }
-        list $code $out
-    }} $cmd]
+        list $code $text
+    }} $cmd $out]
     set co [info coroutine]
     trace add variable $var write [list apply {{co args} { after 0 [list $co] }} $co]
     if {[catch {thread::send -async $t $script $var} e]} {
         return [dict create code 127 output "error: $e"]
     }
-    harness::isolate::Running [list thread $t]
+    Begin [expr {$out eq "" ? "thread" : "file"}] [expr {$out eq "" ? $marker : $out}] $marker $h
     yield
-    harness::isolate::Running ""
+    set why [Done]
+    unset -nocomplain ::harness::isolate::Size($co)
     set r [set $var]
     unset $var
-    dict create code [lindex $r 0] output [lindex $r 1]
+    set text [encoding convertfrom utf-8 [lindex $r 1]]
+    set code [lindex $r 0]
+    if {$why ne ""} { set text [string trimleft "[string trimright $text \n]\n$why" \n]; set code 137 }
+    dict create code $code output $text
 }
 
 # Notes what the current coroutine waits on, so that a stop can end it.
@@ -205,20 +321,51 @@ proc harness::isolate::Running {what} {
     set ::harness::isolate::busy([info coroutine]) $what
 }
 
-# Ends the work that the coroutine CO waits on: the pipeline of a channel
-# gets a kill, by its process ids. A process thread ends at the release
-# of the handle.
-proc harness::isolate::kill {co} {
+# Ends the work that the coroutine CO waits on, with WHY as the note of
+# the tool result. A command of the host or of a process thread is found
+# by its marker in /proc, and its process group gets SIGKILL: a process
+# of a thread is in another PID namespace, but /proc of the host shows
+# it with its host ids. The coroutine goes on when its channel or its
+# thread answers.
+proc harness::isolate::kill {co {why ""}} {
     variable busy
+    variable Why
     if {![info exists busy($co)] || $busy($co) eq ""} return
     lassign $busy($co) kind w extra
+    if {$why ne ""} { set Why($co) $why }
     switch $kind {
-        host { foreach p [pid $w] { catch {exec kill -9 $p} } }
+        host - file - thread {
+            set marker $extra
+            foreach g [Groups $marker] { catch {exec kill -KILL -- -$g} }
+            if {$kind eq "host"} { foreach p [pid $w] { catch {exec kill -KILL $p} } }
+        }
         sock { catch {::close $w} }
         vm {
             catch {ztcl::vm delete $extra}
             catch {fconfigure $w -blocking 0; ::close $w}
         }
     }
-    unset busy($co)
+}
+
+# The process groups of the processes whose command line has MARKER.
+proc harness::isolate::Groups {marker} {
+    set out {}
+    foreach d [glob -nocomplain -directory /proc -types d {[0-9]*}] {
+        if {[catch {
+            set f [::open $d/cmdline rb]
+            set c [::read $f]
+            ::close $f
+        }]} continue
+        if {[string first \0$marker\0 $c] < 0} continue
+        if {[catch {
+            set f [::open $d/stat r]
+            set st [::read $f]
+            ::close $f
+        }]} continue
+        # The fields after the name (in parentheses): state ppid pgrp.
+        set rest [string range $st [expr {[string last ")" $st] + 2}] end]
+        set g [lindex $rest 2]
+        if {[string is integer -strict $g] && $g > 1 && $g ni $out} { lappend out $g }
+    }
+    return $out
 }

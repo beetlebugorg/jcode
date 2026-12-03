@@ -1,14 +1,19 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # The tools of an agent: read_file, write_file, edit_file, list_files,
-# search, run, and ask_coordinator. `specs` gives the tool list of the
+# search, run, check, finish, and ask_coordinator. `specs` gives the tool list of the
 # Converse API. `call` runs one tool and gives {ok 0|1 text TEXT}.
 #
 # Each path goes through harness::paths::resolve, so a file tool reaches
 # only the work folder of the agent. The run tool goes through the
 # isolation backend of the agent (isolate.tcl). At the level `none` a
-# command has the full power of the user. ask_coordinator has no code
-# here: the agent loop holds it until the coordinator answers.
+# command has the full power of the user. ask_coordinator and finish
+# have no code here: the agent loop handles them.
+#
+# A check is a command of the coordinator (`start --check NAME=COMMAND`).
+# It runs on the host, outside the sandbox, in the work folder, with
+# fixed words: the agent gives only the name, and no text of the agent
+# goes to the command line.
 
 namespace eval harness::tools {
     variable readMax 60000
@@ -28,7 +33,8 @@ proc harness::tools::Spec {name text props required} {
 }
 
 # The toolConfig JSON of an agent. RUN is 0 when the run tool is off.
-proc harness::tools::config {run} {
+# CHECKS is the list of the names of the trusted checks.
+proc harness::tools::config {run {checks {}}} {
     set t {}
     lappend t [Spec read_file "Read a text file of the work folder. Paths are relative to the work folder." \
         {path string "The path." offset integer "The first line, from 1." limit integer "The most lines."} {path}]
@@ -44,6 +50,12 @@ proc harness::tools::config {run} {
         lappend t [Spec run "Run a shell command in the work folder. Gives the exit code and the output." \
             {command string "The command."} {command}]
     }
+    if {[llength $checks]} {
+        lappend t [Spec check "Run a check of the coordinator in the work folder, such as the tests, and get its output. The names: [join $checks {, }]." \
+            {name string "The name of the check."} {name}]
+    }
+    lappend t [Spec finish "Give the final report and end the work. Call it once, when the work is done. The report says what changed, what passed, and what is open." \
+        {report string "The final report."} {report}]
     lappend t [Spec ask_coordinator "Ask the coordinator a question and wait for the answer. Use it when you need a decision or data that you do not have." \
         {question string "The question."} {question}]
     harness::u::jo tools [harness::u::jl $t]
@@ -51,8 +63,17 @@ proc harness::tools::config {run} {
 
 # Runs the tool NAME with the input dict IN for the agent with the work
 # folder ROOT and the isolation handle ISO. Gives {ok 0|1 text TEXT}.
-proc harness::tools::call {root iso name in} {
-    # The run tool yields, and no catch may span a yield.
+proc harness::tools::call {root iso name in {checks {}}} {
+    # The run and check tools yield, and no catch may span a yield.
+    if {$name eq "check"} {
+        set n [expr {[dict exists $in name] ? [dict get $in name] : ""}]
+        if {![dict exists $checks $n]} {
+            return [dict create ok 0 text "error: no check \"[harness::u::line $n 40]\": use one of [join [dict keys $checks] {, }]"]
+        }
+        set h [dict merge $iso [dict create level none mode all]]
+        set r [harness::isolate::run $h [dict get $checks $n]]
+        return [dict create ok [expr {[dict get $r code] == 0}] text "exit [dict get $r code]\n[dict get $r output]"]
+    }
     if {$name eq "run"} {
         if {![dict exists $in command]} { return [dict create ok 0 text "error: the input needs \"command\""] }
         set r [harness::isolate::run $iso [dict get $in command]]

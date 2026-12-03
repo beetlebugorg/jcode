@@ -27,7 +27,7 @@ if {[llength $argv] == 0 || [lindex $argv 0] in {help -h --help}} {
 }
 if {[catch {harness::cli::parse $argv $home} plan]} { stop $plan 2 }
 foreach id [lrange [dict get $plan args] 0 0] {
-    if {[dict get $plan cmd] in {send read wait stop} && ![regexp {^[a-z0-9]{1,16}$} $id]} { stop "bad agent id \"$id\"" 2 }
+    if {[dict get $plan cmd] in {send read wait stop tail ask interrupt cost diff} && ![regexp {^[a-z0-9]{1,16}$} $id]} { stop "bad agent id \"$id\"" 2 }
 }
 
 switch [dict get $plan cmd] {

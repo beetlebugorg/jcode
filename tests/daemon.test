@@ -42,7 +42,7 @@ set fake [file join [tmpdir dfake] f.json]
 harness::u::spit $fake {[{"text":"reading","tools":[{"name":"read_file","input":{"path":"a.txt"}}]},
  {"tools":[{"name":"ask_coordinator","input":{"question":"Shall I go on?\u001b[31m"}}]},
  {"text":"I go on.","tools":[{"name":"list_files","input":{}}],"delay":1500},
- {"text":"finished"}]}
+ {"text":"finished","tools":[{"name":"finish","input":{"report":"all good"}}]}]}
 set ::dpid [serve $::dst]
 set token [string trim [harness::u::slurp [file join $::dst token]]]
 
@@ -57,7 +57,7 @@ test daemon-2 {start, wait for the question, read, send the answer, wait for the
     set s [cli send $id yes go on]
     set w2 [cli wait $id --timeout 20]
     set r2 [cli read $id --since 6]
-    list $id [regexp {^a1 waiting none .* \| asks: Shall I go on\? \[31m$} $w1] $r1 [string match "a1 running*" $s] [string match "a1 waiting*the agent ended its turn" $w2] $r2
+    list $id [regexp {^a1 asks none .* \| asks: Shall I go on\? \[31m$} $w1] $r1 [string match "a1 running*" $s] [string match "a1 done*the agent gave its report" $w2] $r2
 } -result {a1 1 {1 brief: Read a.txt and ask me a question.
 2 agent: reading
 3 tool: read_file {"path":"a.txt"}
@@ -65,7 +65,8 @@ test daemon-2 {start, wait for the question, read, send the answer, wait for the
 5 ask: Shall I go on? [31m} 1 1 {7 agent: I go on.
 8 tool: list_files {}
 9 result: ok: a.txt
-10 agent: finished}}
+10 agent: finished
+11 report: all good}}
 
 test daemon-3 {read --full keeps the line ends and removes the escape bytes} -body {
     cli read a1 --since 4 --full
@@ -74,7 +75,8 @@ test daemon-3 {read --full keeps the line ends and removes the escape bytes} -bo
 7 agent: I go on.
 8 tool: list_files {}
 9 result: ok: a.txt
-10 agent: finished}
+10 agent: finished
+11 report: all good}
 
 test daemon-4 {list gives one line for each agent} -body {
     llength [split [cli list] \n]
@@ -104,7 +106,7 @@ test daemon-8 {a restart keeps the agents and their transcripts} -body {
     after 300
     set ::dpid [serve $::dst]
     list [lmap l [split [cli list] \n] { lrange $l 0 1 }] [llength [split [cli read a1] \n]]
-} -result {{{a1 waiting} {a2 stopped}} 10}
+} -result {{{a1 done} {a2 stopped}} 11}
 
 test daemon-9 {an agent id with other characters is refused by the API} -body {
     raw GET /api/agents/..%2ftoken/read [list Authorization "Bearer $token"]

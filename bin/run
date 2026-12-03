@@ -23,5 +23,5 @@ fi
 # shellcheck disable=SC2086
 exec "${ZTCL:-ztcl}" --allow file,channels,exec,socket,clock,event,thread,meter,vm \
     --net any \
-    --thread-mem "${THREAD_MEM:-1073741824}" --exec-timeout 600000 $envs \
+    --thread-mem "${THREAD_MEM:-17179869184}" --exec-timeout 7200000 $envs \
     --tclsh "$here/main.tcl" --home "$HOME" "$@"

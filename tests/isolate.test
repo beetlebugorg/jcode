@@ -114,3 +114,47 @@ test isolate-7 {an unknown level is refused} -body {
 } -result {no isolation level "cloud": use one of none, process, vm}
 
 close $::lsock
+
+proc sleepers {n} { llength [lsearch -all [split [exec ps -eo args] \n] "sleep $n"] }
+
+test isolate-13 {none: a command with no output for the idle time ends, with its process group} -body {
+    set h [harness::isolate::open none $wroot 0 all {idle 1}]
+    set r [runIn $h {echo a; sleep 57 & sleep 57; echo b}]
+    after 300
+    list [lindex $r 0] [lindex [split [lindex $r 1] \n] 0] [string match "*no output for 1 s*" [lindex $r 1]] [sleepers 57]
+} -result {137 a 1 0}
+
+test isolate-14 {process: the idle time sees the output of the thread, and ends the command and its children} -constraints process -body {
+    set s [tmpdir iso-scratch]
+    set h [harness::isolate::open process $wroot 0 all [dict create scratch $s idle 2]]
+    set a [runIn $h {for i in 1 2 3; do echo $i; sleep 1; done; echo ok}]
+    set b [runIn $h {sleep 58 & sleep 58}]
+    after 300
+    set r [list $a [lindex $b 0] [string match "*no output for 2 s*" [lindex $b 1]] [sleepers 58] [glob -nocomplain $s/*]]
+    harness::isolate::close $h
+    set r
+} -result {{0 {1
+2
+3
+ok}} 137 1 0 {}}
+
+test isolate-15 {process: a kill with a reason (the interrupt) ends the command, and the next one runs} -constraints process -body {
+    set s [tmpdir iso-scratch2]
+    set h [harness::isolate::open process $wroot 0 all [dict create scratch $s env {GREETING hi}]]
+    set ::isoDone ""
+    coroutine isoco3 apply {{h} { set ::isoDone [harness::isolate::run $h {echo start; sleep 59}] }} $h
+    after 800 {set ::x 1}; vwait ::x
+    harness::isolate::kill ::isoco3 "stopped by the coordinator"
+    waitFor {expr {$::isoDone ne ""}} 10000
+    set r [list [dict get $::isoDone code] [string trim [dict get $::isoDone output]] [sleepers 59] [runIn $h {echo $GREETING}]]
+    harness::isolate::close $h
+    set r
+} -result {137 {start
+stopped by the coordinator} 0 {0 hi}}
+
+test isolate-16 {process: the memory of one agent} -constraints process -body {
+    set h [harness::isolate::open process $wroot 0 all {mem 100000000}]
+    set r [runIn $h {python3 -c "x = bytearray(300*1024*1024); print(1)"; echo code=$?}]
+    harness::isolate::close $h
+    string match "*code=137*" $r
+} -result 1
