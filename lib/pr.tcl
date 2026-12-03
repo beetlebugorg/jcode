@@ -57,20 +57,21 @@ proc jcode::pr::Slug {text} {
 }
 
 # The body of the request: the report, the cost, and the issue.
-proc jcode::pr::Body {meta cost issue} {
+proc jcode::pr::Body {meta cost issue {note ""}} {
     set report [string trim [dict get $meta report]]
     if {$report eq ""} { set report "The agent gave no report." }
     set min [expr {max(1, ([dict get $meta updated] - [dict get $meta created] + 59999) / 60000)}]
     set inst [expr {[dict exists $meta instance_usd] && [dict get $meta instance_usd] ne "" ? [dict get $meta instance_usd] : "0"}]
     set lines [list $report "" "## Cost" "" "| Minutes | Instance USD | Model USD | Tokens |" "|---:|---:|---:|---:|"]
     lappend lines "| $min | [format %.4f $inst] | [format %.4f [dict get $cost usd]] | [dict get $meta tokens] |"
+    if {$note ne ""} { lappend lines "" $note }
     lappend lines "" "Fixes #$issue"
     join $lines \n
 }
 
 # The run of `jcode pr`: META and COST from the daemon, and TMP a folder
 # for the body file. With DRY 1 it gives the plan and pushes nothing.
-proc jcode::pr::run {meta cost issue dry tmp} {
+proc jcode::pr::run {meta cost issue dry tmp {note ""}} {
     set dir [dict get $meta dir]
     set id [dict get $meta id]
     set branch jcode/$id
@@ -82,7 +83,7 @@ proc jcode::pr::run {meta cost issue dry tmp} {
     set iv [jcode::u::parse [exec gh issue view $issue --json title,milestone,number -R [Repo $dir]]]
     set head jcode/$issue-[Slug [dict get $iv title]]
     set title [string trim [exec git -C $dir log -1 --format=%s [lindex [split [string trim [exec git -C $dir rev-list --reverse $base..$branch]] \n] 0]]]
-    set body [Body $meta $cost $issue]
+    set body [Body $meta $cost $issue $note]
     set ms [dict get $iv milestone]
     set args [list --repo [Repo $dir] --head $head --title $title --label ergo]
     if {$ms ne "" && $ms ne "null" && [dict exists $ms title]} { lappend args --milestone [dict get $ms title] }
@@ -100,6 +101,7 @@ proc jcode::pr::run {meta cost issue dry tmp} {
 # OWNER/NAME of the remote origin of DIR.
 proc jcode::pr::Repo {dir} {
     set u [string trim [exec git -C $dir remote get-url origin]]
-    if {![regexp {github\.com[:/]([^/]+/[^/]+?)(\.git)?$} $u -> r]} { error "the remote origin of $dir is not on GitHub: $u" }
+    regsub {\.git$} $u "" u
+    if {![regexp {github\.com[:/]([^/]+/[^/]+)$} $u -> r]} { error "the remote origin of $dir is not on GitHub: $u" }
     return $r
 }

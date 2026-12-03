@@ -34,7 +34,7 @@ proc jcode::cli::usage {} {
   %P diff ID                            the changes since the start commit
   %P stop ID                            stop the agent
 States: queued (waits for Spot room), running, asks, done, stalled, failed (send goes on), capped, stopped.
-  %P pr ID --issue N [--dry-run]       pushes the commits of ID as jcode/N-SLUG and opens a pull request
+  %P pr ID --issue N [--dry-run] [--note TEXT]pushes the commits of ID as jcode/N-SLUG and opens a pull request
   %P cloud run --dir D --command CMD --out DIR [--script F] [--result PATH] [--market M [--yes-on-demand]]
         [--instance-type T] [--limit S] [--disk GB] [--env K=V]... [--save-cache NAME=DIR]...
                                        one command on one instance, with no model
@@ -55,7 +55,7 @@ proc jcode::cli::parse {argv home} {
     set flags {--port 1 --bind 1 --dir 1 --model 1 --brief 1 --isolation 1 --net 0 --run 1
         --max-turns 1 --max-tokens 1 --max-out 1 --since 1 --full 0 --json 0 --timeout 1 --state 1 --home 1
         --idle-timeout 1 --exec-timeout 1 --mem 1 --write 1 --env 1 --check 1 --clone 1 --branch 1 --seed-cache 1
-        --instance-type 1 --save-cache 1 --issue 1 --dry-run 0 --command 1 --script 1 --result 1 --limit 1 --disk 1 --out 1 --max-usd 1 --market 1 --yes-on-demand 0}
+        --instance-type 1 --save-cache 1 --issue 1 --dry-run 0 --command 1 --script 1 --result 1 --limit 1 --disk 1 --out 1 --max-usd 1 --market 1 --yes-on-demand 0 --note 1}
     # The flags that can come more than once: a list.
     set many {--write --env --check --save-cache}
     set rest {}
@@ -290,7 +290,8 @@ proc jcode::cli::run {plan {stdin ""}} {
             if {![dict exists $plan issue]} { error "pr needs --issue N" }
             set id [lindex $a 0]
             return [jcode::pr::run [call $st GET /api/agents/$id] [call $st GET /api/agents/$id/cost] \
-                [dict get $plan issue] [dict exists $plan dry-run] [file join $st pr-tmp]]
+                [dict get $plan issue] [dict exists $plan dry-run] [file join $st pr-tmp] \
+                [expr {[dict exists $plan note] ? [dict get $plan note] : ""}]]
         }
         cloud {
             switch -- [lindex $a 0] {
