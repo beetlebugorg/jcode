@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: MIT
+#
+# The level cloud with the fake driver: a daemon process starts a job, a
+# worker process runs it from the store folder, and the daemon mirrors
+# the transcript and fetches the commits. The driver aws is tested with a
+# stub of the aws program: the arguments of run-instances and the user
+# data. No test reaches AWS.
+
+proc cloudConf {args} {
+    dict merge [dict create driver fake store [tmpdir cstore] poll_ms 300] $args
+}
+
+test cloud-1 {the level is absent with no config or with a missing key, and the reason names the keys} -body {
+    jcode::cloud::configure {} "" "" ""
+    set jcode::cloud::conf ""
+    set a [jcode::cloud::check]
+    jcode::cloud::configure {driver aws bucket b} "" "" ""
+    set b [jcode::cloud::check]
+    jcode::cloud::configure {driver aws bucket b subnet s security_group g worker_role_id R limit_s 50000} "" "" ""
+    set c [jcode::cloud::check]
+    jcode::cloud::configure [cloudConf] "" "" ""
+    set d [jcode::cloud::check]
+    list $a $b $c $d
+} -result {{the level cloud needs `cloud` in config.json (docs/dev/cloud.md)} {the level cloud needs subnet, security_group, worker_role_id in `cloud` of config.json (docs/dev/cloud.md)} {limit_s is at most 39600 (11 h): the session of the role and the jobs of the bucket end before 1 day} {}}
+
+test cloud-2 {run-instances: the profile of the role, the subnet and group, IMDSv2, Spot, terminate at shutdown, the tags, and user data with no secret} -constraints linux -body {
+    set d [tmpdir aws]
+    set stub $d/aws
+    jcode::u::spit $stub "#!/bin/sh\nprintf '%s\\n' \"\$@\" > $d/args.\$\$\ncase \"\$*\" in *run-instances*) cp \"\$(printf '%s\\n' \"\$@\" | sed -n 's|^file://||p')\" $d/ud.sh; echo '{\"Instances\":\[{\"InstanceId\":\"i-0abc\"}\]}' ;; *configure*) echo arn:aws:iam::ACCOUNT:role/jcode-caller ;; esac\n"
+    file attributes $stub -permissions 00755
+    jcode::cloud::configure {driver aws bucket bkt subnet subnet-1 security_group sg-1 worker_role_id AROAX aws {} ztcl_sha256 abc} "" "" ""
+    dict set jcode::cloud::conf aws $stub
+    set r [jcode::cloud::Launch t4g.micro [expr {[clock seconds] + 600}]]
+    set args ""
+    foreach f [glob $d/args.*] { append args [jcode::u::slurp $f] }
+    set ud [jcode::u::slurp $d/ud.sh]
+    list $r [lmap w {--profile jcode-caller --subnet-id subnet-1 --security-group-ids sg-1 HttpTokens=required,HttpPutResponseHopLimit=1,HttpEndpoint=enabled
+        terminate t4g.micro Key=jcode,Value=1} { expr {[string first $w $args] >= 0} }] \
+        [regexp {shutdown -h \+(9|10)\n} $ud] [string match "*sha256sum -c*" $ud] \
+        [regexp -nocase {secret|session_token|AKIA|ASIA|aws_access} $ud] [string match {*get-caller-identity*} $ud]
+} -result {{id i-0abc prefix AROAX:i-0abc} {1 1 1 1 1 1 1 1 1 1} 1 1 0 1}
+
+set ::cst [tmpdir cstate]
+set ::cw [tmpdir cwork]
+exec git -C $::cw init -q -b main
+jcode::u::spit $::cw/hello.sh "#!/bin/sh\necho hello\n"
+exec git -C $::cw add .
+exec git -C $::cw -c user.name=t -c user.email=t@t commit -qm init
+set ::cfake [file join [tmpdir cfake] f.json]
+jcode::u::spit $::cfake {[{"text":"writing","tools":[{"name":"write_file","input":{"path":"hello.sh","content":"#!/bin/sh\necho \"hello, ${1:-world}\"\n"}}]},
+ {"tools":[{"name":"ask_coordinator","input":{"question":"Also a --help?"}}]},
+ {"text":"done","tools":[{"name":"finish","input":{"report":"hello.sh takes a name"}}]}]}
+set ::cstore [tmpdir cstore]
+jcode::u::spit $::cst/config.json [jcode::u::jo isolation [jcode::u::js none] cloud [jcode::u::jo driver [jcode::u::js fake] store [jcode::u::js $::cstore] poll_ms [jcode::u::jn 300]]]
+set ::cbrief [file join [tmpdir cbrief] b.txt]
+jcode::u::spit $::cbrief "Make hello.sh take a name."
+set ::cpid [exec $::ztcl --allow file,channels,exec,socket,clock,event,thread,meter \
+    --exec-env PATH=/usr/bin:/bin --exec-env HOME=$::tmpRoot --tclsh [file join $::srcRoot main.tcl] \
+    --home $::tmpRoot --runner $::ztcl serve --state $::cst --port 0 >& $::cst.log &]
+waitFor [list file exists [file join $::cst port]] 20000
+after 200
+proc ccli {args} {
+    set plan [jcode::cli::parse [list {*}$args --state $::cst] ""]
+    if {[catch {jcode::cli::run $plan} r]} { return "ERR $r" }
+    return $r
+}
+
+test cloud-3 {a job runs on a fake instance: the question, the answer, the report, the commits on jcode/a1, and the cost of the instance} -constraints coroutine -body {
+    set id [ccli start --dir $::cw --model fake:$::cfake --brief $::cbrief --isolation cloud --run all]
+    set w1 [ccli wait $id --timeout 40]
+    set s [ccli send $id no]
+    set w2 [ccli wait $id --timeout 40]
+    after 1500
+    set r [ccli read $id]
+    if {[catch {exec git -C $::cw log --format=%s jcode/a1} log]} { return [list $w1 $s $w2 $r [jcode::u::slurp $::cst.log]] }
+    set file [exec git -C $::cw show jcode/a1:hello.sh]
+    list $id [string match "a1 asks cloud *Also a --help?" $w1] [string match "a1 running cloud*" $s] [string match "a1 done cloud*" $w2] \
+        [string match "*report: hello.sh takes a name*" $r] [regexp {note: cloud: the commits of the agent are on the branch jcode/a1; the instance ran \d+ min; the instance cost [0-9.]+ USD} $r] \
+        $log [string match {*${1:-world}*} $file] [ccli cloud ls]
+} -result {a1 1 1 1 1 1 {jcode a1: Make hello.sh take a name.
+init} 1 {no instance}}
+
+test cloud-4 {a work folder with changes that are not committed is refused, and starts no instance} -body {
+    jcode::u::spit $::cw/new.txt x
+    set r [ccli start --dir $::cw --model fake:$::cfake --brief $::cbrief --isolation cloud]
+    file delete $::cw/new.txt
+    list $r [glob -nocomplain -directory $::cstore/instances *a2*]
+} -result {{ERR 400: the work folder has changes that are not committed: commit or stash them; the instance gets only the commits} {}}
+
+test cloud-5 {the reaper ends a fake instance after its deadline, and the limit of instances refuses a start} -constraints linux -body {
+    set pid [exec sleep 60 &]
+    file mkdir $::cstore/instances
+    jcode::u::spit $::cstore/instances/fake-$pid.json [jcode::u::jo id [jcode::u::js fake-$pid] job [jcode::u::js FAKEROLE:fake-$pid] \
+        pid [jcode::u::jn $pid] type [jcode::u::js t4g.micro] deadline [jcode::u::jn [expr {[clock seconds] - 5}]] launched [jcode::u::jn 0]]
+    jcode::cloud::configure [dict create driver fake store $::cstore max_instances 1] "" "" ""
+    set lim [catch {jcode::cloud::Limits t4g.micro} e]
+    set r [ccli cloud reap]
+    after 300
+    list $lim $e [expr {$r eq "terminated: fake-$pid"}] [jcode::cloud::Alive $pid]
+} -result {1 {the cloud has 1 instances, the limit of `max_instances`: wait for one to end, or raise the limit} 1 0}
+
+catch {exec kill $::cpid}
+set jcode::cloud::conf ""

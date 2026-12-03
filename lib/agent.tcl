@@ -43,7 +43,8 @@ namespace eval jcode::agent {
         state string reason string question string report string turns int max_turns int tokens int max_tokens int
         max_out int in int out int cache_read int cache_write int created int updated int seq int
         nudges int model_ms int tool_ms int idle_ms int paused int idle_timeout int exec_timeout int mem string
-        write string env string checks string base string}}
+        write string env string checks string base string
+        job string instance string instance_type string launched int deadline int instance_usd string interrupts int}}
     variable resumable {asks done stalled failed}
     # The retries of a model call that failed in a way that can pass
     # (throttling, a server error, the network), with a wait of
@@ -83,13 +84,19 @@ proc jcode::agent::init {stateRoot} {
             continue
         }
         set A($id) [dict merge {cache_read 0 cache_write 0 report "" updated 0 nudges 0 model_ms 0 tool_ms 0 idle_ms 0 paused 0
-            idle_timeout 300 exec_timeout 1800 mem "" write {} env {} checks {} base ""} $m]
+            idle_timeout 300 exec_timeout 1800 mem "" write {} env {} checks {} base ""
+            job "" instance "" instance_type "" launched 0 deadline 0 instance_usd "" interrupts 0} $m]
         # The states of version 0.
         switch [dict get $A($id) state] {
             waiting { dict set A($id) state [expr {[dict get $A($id) question] ne "" ? "asks" : "stalled"}] }
             ended { dict set A($id) state capped }
         }
         set M($id) $msgs
+        if {[dict get $A($id) level] eq "cloud"} {
+            # The job runs on its instance: the poll goes on.
+            if {[dict get $A($id) instance_usd] eq "" && [dict get $A($id) job] ne ""} { after 0 [list jcode::cloud::watch $id] }
+            continue
+        }
         if {[dict get $A($id) state] eq "running"} {
             Log $id state "running: the daemon restarted; the loop goes on from the saved messages"
             after 0 [list jcode::agent::Resume $id]
@@ -207,7 +214,8 @@ proc jcode::agent::start {opts} {
     dict for {k v} [dict get $o checks] { if {![regexp {^[A-Za-z0-9_.-]{1,32}$} $k] || [string trim $v] eq ""} { error "a bad check \"$k\"" } }
     set write [lmap p [dict get $o write] { jcode::paths::root $p }]
     dict set o write $write
-    if {[dict get $o level] ne "none"} { GitCheck $dir $write [dict get $o level] }
+    if {[dict get $o level] ni {none cloud}} { GitCheck $dir $write [dict get $o level] }
+    if {[dict get $o level] eq "cloud"} { return [StartCloud $o $dir] }
     # The scratch folder holds the output of a running command. The id
     # is taken only when the isolation opens.
     set id [NextId 1]
@@ -222,7 +230,8 @@ proc jcode::agent::start {opts} {
         net [string is true [dict get $o net]] run [dict get $o run] state running reason "" question "" report "" turns 0 \
         max_turns [dict get $o max_turns] tokens 0 max_tokens [dict get $o max_tokens] \
         max_out [dict get $o max_out] in 0 out 0 cache_read 0 cache_write 0 created [jcode::u::now] \
-        updated [jcode::u::now] seq 0 nudges 0 model_ms 0 tool_ms 0 idle_ms 0 paused 0]
+        updated [jcode::u::now] seq 0 nudges 0 model_ms 0 tool_ms 0 idle_ms 0 paused 0 \
+        job "" instance "" instance_type "" launched 0 deadline 0 instance_usd "" interrupts 0]
     foreach k {idle_timeout exec_timeout mem write env checks base} { dict set A($id) $k [dict get $o $k] }
     set M($id) {}
     set Iso($id) $iso
@@ -236,6 +245,76 @@ proc jcode::agent::start {opts} {
 
 proc jcode::agent::Co {id} { return ::jcode::agent::co_$id }
 
+# Starts an agent at the level cloud: its loop runs on an instance, and a
+# poll mirrors its transcript and meta (lib/cloud.tcl).
+proc jcode::agent::StartCloud {o dir} {
+    variable A
+    variable M
+    set why [jcode::isolate::check cloud]
+    if {$why ne ""} { error $why }
+    set id [NextId 1]
+    set c [jcode::cloud::begin $id [dict replace $o dir $dir]]
+    NextId
+    file mkdir [Dir $id]
+    set A($id) [dict create id $id model [dict get $o model] dir $dir level cloud \
+        net 1 run [dict get $o run] state running reason "" question "" report "" turns 0 \
+        max_turns [dict get $o max_turns] tokens 0 max_tokens [dict get $o max_tokens] \
+        max_out [dict get $o max_out] in 0 out 0 cache_read 0 cache_write 0 created [jcode::u::now] \
+        updated [jcode::u::now] seq 0 nudges 0 model_ms 0 tool_ms 0 idle_ms 0 paused 0 \
+        idle_timeout [dict get $o idle_timeout] exec_timeout [dict get $o exec_timeout] mem "" write {} env {} checks {} \
+        base [dict get $c base] job [dict get $c job] instance [dict get $c instance] instance_type [dict get $c instance_type] \
+        launched [dict get $c launched] deadline [dict get $c deadline] instance_usd "" interrupts 0]
+    set M($id) {}
+    jcode::u::spit [file join [Dir $id] brief.txt] [dict get $o brief] 0o600
+    SaveMeta $id
+    Log $id brief [dict get $o brief]
+    Log $id note "cloud: the instance [dict get $c instance] ([dict get $c instance_type]) runs the job; time limit [expr {([dict get $c deadline] - [dict get $c launched]) / 60}] min"
+    jcode::cloud::watch $id
+    return $id
+}
+
+# The meta R of the worker of a cloud agent: its state and its counts.
+proc jcode::agent::remote {id r} {
+    variable A
+    variable Hold
+    # After a send, the state of the worker is old until it logs the
+    # message: its seq is past the seq of the send.
+    if {[info exists Hold($id)]} {
+        if {[dict exists $r seq] && [dict get $r seq] > $Hold($id)} {
+            unset Hold($id)
+        } else {
+            dict unset r state
+            dict unset r reason
+            dict unset r question
+        }
+    }
+    foreach k {state reason question report turns tokens in out cache_read cache_write model_ms tool_ms idle_ms paused seq nudges} {
+        if {[dict exists $r $k]} { dict set A($id) $k [dict get $r $k] }
+    }
+    dict set A($id) updated [jcode::u::now]
+    SaveMeta $id
+    Notify $id
+}
+
+# The end of a cloud job: the cost of the instance, a note, and STATE
+# when the worker gave none.
+proc jcode::agent::cloudEnd {id state why usd} {
+    variable A
+    dict set A($id) instance_usd $usd
+    if {$state ne ""} {
+        dict set A($id) state $state
+        dict set A($id) reason $why
+        dict set A($id) question ""
+    } elseif {[dict get $A($id) state] in {running asks stalled}} {
+        dict set A($id) state stopped
+        dict set A($id) reason "the job ended with no answer"
+    }
+    dict set A($id) updated [jcode::u::now]
+    Log $id note "cloud: $why; the instance cost $usd USD"
+    SaveMeta $id
+    Notify $id
+}
+
 # A text of the coordinator or of the owner for the agent.
 proc jcode::agent::send {id text {from cli}} {
     variable A
@@ -244,6 +323,17 @@ proc jcode::agent::send {id text {from cli}} {
     if {[string trim $text] eq ""} { error "an empty message" }
     set st [dict get $A($id) state]
     if {$st in {stopped capped}} { error "the agent $id is $st" }
+    if {[dict get $A($id) level] eq "cloud"} {
+        if {[dict get $A($id) instance_usd] ne ""} { error "the cloud job of $id ended: start a new agent" }
+        jcode::cloud::message $id $text $from
+        # The worker goes on with the message: a wait waits for its
+        # next state.
+        variable resumable
+        variable Hold
+        set Hold($id) [dict get $A($id) seq]
+        if {$st in $resumable} { SetState $id running }
+        return
+    }
     Log $id user "$from: $text"
     set co [Co $id]
     variable resumable
@@ -334,6 +424,11 @@ proc jcode::agent::stop {id} {
     variable A
     set st [dict get $A($id) state]
     if {$st in {stopped capped}} return
+    if {[dict get $A($id) level] eq "cloud"} {
+        # The worker stops the agent and puts its result; the poll ends it.
+        if {[dict get $A($id) instance_usd] eq ""} { jcode::cloud::control $id 1 [dict get $A($id) interrupts] }
+        return
+    }
     Finish $id stopped "stopped by a request"
 }
 
@@ -343,6 +438,12 @@ proc jcode::agent::stop {id} {
 proc jcode::agent::interrupt {id} {
     variable A
     if {[dict get $A($id) state] ne "running"} { return 0 }
+    if {[dict get $A($id) level] eq "cloud"} {
+        dict incr A($id) interrupts
+        SaveMeta $id
+        jcode::cloud::control $id 0 [dict get $A($id) interrupts]
+        return 1
+    }
     set co [Co $id]
     if {![info exists ::jcode::isolate::busy($co)] || $::jcode::isolate::busy($co) eq ""} { return 0 }
     Log $id state "interrupt: the coordinator stops the running command"

@@ -5,7 +5,7 @@
 # each other command is one call of the API of the daemon.
 
 set here [file dirname [file normalize [info script]]]
-foreach f {name util paths isolate tools sigv4 provider agent http daemon cbor sig webauthn web cli tui chat} {
+foreach f {name util paths isolate tools sigv4 provider agent http daemon cbor sig webauthn web cli tui chat cloud} {
     source [file join $here lib $f.tcl]
 }
 
@@ -23,7 +23,16 @@ if {[lindex $argv 0] eq "--home"} {
 } elseif {[info exists ::env(HOME)]} {
     set home $::env(HOME)
 }
+# The ztcl runner, from bin/jcode: the fake cloud starts its workers
+# with it.
+set runner [info nameofexecutable]
+if {[lindex $argv 0] eq "--runner"} {
+    set runner [lindex $argv 1]
+    set argv [lrange $argv 2 end]
+}
 set jcode::provider::home $home
+set jcode::daemon::src $here
+set jcode::daemon::runner $runner
 if {[lindex $argv 0] in {help -h --help}} {
     puts [jcode::cli::usage]
     exit 0
@@ -39,6 +48,19 @@ for {set i 0} {$i < [llength $argv]} {incr i} {
     if {$w eq "--state"} { set chatState [lindex $argv [incr i]] } elseif {$w eq "--plain"} { set plain 1 } else { lappend words $w }
 }
 set first [lindex $words 0]
+if {$first eq "worker"} {
+    # The worker of the level cloud, on an instance (lib/cloud.tcl).
+    set o [dict create --store "" --job auto --dir ""]
+    foreach {k v} [lrange $words 1 end] {
+        if {![dict exists $o $k]} { stop "worker: unknown option $k" 2 }
+        dict set o $k $v
+    }
+    if {[catch {jcode::cloud::worker [dict get $o --store] [dict get $o --job] [dict get $o --dir]} e]} {
+        puts stderr $::errorInfo
+        stop $e
+    }
+    exit 0
+}
 if {$first eq "ping"} {
     # For bin/jcode: exit 0 when a daemon answers.
     if {$chatState eq ""} { set chatState [dict get [jcode::cli::parse {list} $home] state] }

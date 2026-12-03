@@ -92,8 +92,8 @@ test daemon-5 {the API refuses: no token, a bad token, a token with an Origin, a
 } -result {401 401 403 421 401 200}
 
 test daemon-6 {a start with a level that the host cannot give fails with the reason} -body {
-    cli start --dir $::dw --model fake:$fake --brief $brief --isolation cloud
-} -result {ERR 400: no isolation level "cloud": use one of none, process, vm}
+    cli start --dir $::dw --model fake:$fake --brief $brief --isolation moon
+} -result {ERR 400: no isolation level "moon": use one of none, process, vm, cloud}
 
 test daemon-7 {stop, then a send is refused} -body {
     set id [cli start --dir $::dw --model fake:$fake --brief $brief --isolation none]

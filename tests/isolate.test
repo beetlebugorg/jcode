@@ -138,8 +138,8 @@ test isolate-22 {vm: --mem sets the memory of the guest} -constraints vm -body {
 } -result 1
 
 test isolate-7 {an unknown level is refused} -body {
-    jcode::isolate::check cloud
-} -result {no isolation level "cloud": use one of none, process, vm}
+    jcode::isolate::check moon
+} -result {no isolation level "moon": use one of none, process, vm, cloud}
 
 close $::lsock
 

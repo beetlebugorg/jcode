@@ -89,9 +89,9 @@ test agent-7 {a model error waits, and a send tries again} -body {
 test agent-8 {a start with no folder or a bad level fails, and makes no agent} -body {
     set n [llength [jcode::agent::ids]]
     list [catch {jcode::agent::start [dict create model fake:x dir $w/none brief go]} e1] $e1 \
-        [catch {jcode::agent::start [dict create model fake:x dir $w brief go level cloud]} e2] $e2 \
+        [catch {jcode::agent::start [dict create model fake:x dir $w brief go level moon]} e2] $e2 \
         [expr {[llength [jcode::agent::ids]] == $n}]
-} -result [list 1 "no folder $w/none" 1 {no isolation level "cloud": use one of none, process, vm} 1]
+} -result [list 1 "no folder $w/none" 1 {no isolation level "moon": use one of none, process, vm, cloud} 1]
 
 test agent-9 {a restart keeps each agent and its transcript, and a running agent goes on} -body {
     set m [fake {[{"tools":[{"name":"list_files","input":{}}],"delay":5000}]}]

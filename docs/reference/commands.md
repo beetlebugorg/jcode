@@ -18,6 +18,7 @@ An error prints `jcode: TEXT` on the standard error, with the exit code 1. An er
 | [`jcode stop`](commands/stop.md) | Stops an agent. |
 | [`jcode cost`](commands/cost.md) | The tokens, the USD, and the times of an agent. |
 | [`jcode diff`](commands/diff.md) | The changes of an agent. |
+| [`jcode cloud`](commands/cloud.md) | The instances of the level `cloud`. |
 | [`jcode tui`](commands/tui.md) | The terminal client. |
 | [`jcode gui`](commands/gui.md) | The window client. |
 

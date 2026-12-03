@@ -19,10 +19,10 @@ proc jcode::cli::usage {} {
   %P config [KEY [VALUE]]               the settings: model, isolation, run
        %P COMMAND ...
   %P serve [--port N]                   run the daemon (127.0.0.1 only)
-  %P start --dir D --model M --brief FILE [--isolation none|process|vm] [--net]
+  %P start --dir D --model M --brief FILE [--isolation none|process|vm|cloud] [--net]
         [--run off|all|WORD,WORD] [--max-turns N] [--max-tokens N] [--max-out N]
         [--idle-timeout S] [--exec-timeout S] [--mem SIZE] [--write PATH]... [--env K=V]...
-        [--check NAME=COMMAND]... [--clone URL|PATH --branch NAME [--seed-cache DIR]]
+        [--check NAME=COMMAND]... [--clone URL|PATH --branch NAME [--seed-cache DIR]] [--instance-type T]
   %P list                               the agents, one line each
   %P send ID TEXT...                    a message to the agent (TEXT - reads stdin)
   %P read ID [--since N] [--full] [--json]  the new transcript entries
@@ -34,6 +34,7 @@ proc jcode::cli::usage {} {
   %P diff ID                            the changes since the start commit
   %P stop ID                            stop the agent
 States: running, asks, done, stalled, failed (send goes on), capped, stopped.
+  %P cloud ls | reap                   the instances of the level cloud; reap ends each one past its deadline
   %P tui                                the terminal client
   %P gui                                the window client (ztk)
 Options of each command: --state DIR (the state folder).}
@@ -41,7 +42,7 @@ Options of each command: --state DIR (the state folder).}
 
 # The commands of the API, for main.tcl: another first word is a chat.
 proc jcode::cli::commands {} {
-    list serve start list send read wait stop tui gui help tail ask interrupt cost diff
+    list serve start list send read wait stop tui gui help tail ask interrupt cost diff cloud worker
 }
 
 # Reads ARGV into a plan: a dict with cmd, state, and the options.
@@ -49,7 +50,8 @@ proc jcode::cli::parse {argv home} {
     set plan [dict create cmd "" state "" home $home args {}]
     set flags {--port 1 --bind 1 --dir 1 --model 1 --brief 1 --isolation 1 --net 0 --run 1
         --max-turns 1 --max-tokens 1 --max-out 1 --since 1 --full 0 --json 0 --timeout 1 --state 1 --home 1
-        --idle-timeout 1 --exec-timeout 1 --mem 1 --write 1 --env 1 --check 1 --clone 1 --branch 1 --seed-cache 1}
+        --idle-timeout 1 --exec-timeout 1 --mem 1 --write 1 --env 1 --check 1 --clone 1 --branch 1 --seed-cache 1
+        --instance-type 1}
     # The flags that can come more than once: a list.
     set many {--write --env --check}
     set rest {}
@@ -78,7 +80,7 @@ proc jcode::cli::parse {argv home} {
     dict set plan args $rest
     set cmd [dict get $plan cmd]
     set need {serve 0 start 0 list 0 send 2 read 1 wait 1 stop 1 tui 0 gui 0 help 0
-        tail 1 ask 1 interrupt 1 cost 1 diff 1}
+        tail 1 ask 1 interrupt 1 cost 1 diff 1 cloud 1}
     if {![dict exists $need $cmd]} { error "unknown command \"$cmd\"\n[usage]" }
     if {[llength $rest] < [dict get $need $cmd]} { error [usage] }
     if {$cmd eq "start"} {
@@ -246,7 +248,7 @@ proc jcode::cli::run {plan {stdin ""}} {
                     lappend body $key [ztcl::json object {*}[concat {*}[lmap {a b} $d { list $a [jcode::u::js $b] }]]]
                 }
             }
-            foreach {k key} {isolation level run run max-turns max_turns max-tokens max_tokens max-out max_out} {
+            foreach {k key} {isolation level run run max-turns max_turns max-tokens max_tokens max-out max_out instance-type instance_type} {
                 if {[dict exists $plan $k]} {
                     set v [dict get $plan $k]
                     if {$k eq "run" && $v ni {off all}} { set v [join [split $v ,] " "] }
@@ -274,6 +276,23 @@ proc jcode::cli::run {plan {stdin ""}} {
         }
         cost {
             return [CostTable [call $st GET /api/agents/[lindex $a 0]/cost]]
+        }
+        cloud {
+            switch -- [lindex $a 0] {
+                ls {
+                    set rows [dict get [call $st GET /api/cloud] instances]
+                    if {![llength $rows]} { return "no instance" }
+                    return [join [lmap i $rows {
+                        set left [expr {[dict get $i deadline] - [clock seconds]}]
+                        format "%s %s %s %s deadline in %d min" [dict get $i id] [dict get $i type] [dict get $i state] [dict get $i job] [expr {$left / 60}]
+                    }] \n]
+                }
+                reap {
+                    set r [dict get [call $st POST /api/cloud/reap] reaped]
+                    return [expr {[llength $r] ? "terminated: [join $r { }]" : "no instance past its deadline"}]
+                }
+                default { error "use: $::jcode::NAME cloud ls | reap" }
+            }
         }
         diff {
             set m [call $st GET /api/agents/[lindex $a 0]]

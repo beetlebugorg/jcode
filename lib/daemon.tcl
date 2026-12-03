@@ -18,6 +18,9 @@
 
 namespace eval jcode::daemon {
     variable state ""
+    # The folder of main.tcl: the level cloud sends its files.
+    variable src ""
+    variable runner ""
     variable port 0
     variable token ""
     variable config {}
@@ -73,8 +76,28 @@ proc jcode::daemon::start {state addr port} {
     set ::jcode::daemon::port [lindex [fconfigure $srv -sockname] 2]
     jcode::u::spit [file join $state port] $::jcode::daemon::port
     jcode::u::spit [file join $state pid] [pid]
+    if {[dict exists $config cloud]} {
+        jcode::cloud::configure [dict get $config cloud] $::jcode::daemon::src $::jcode::daemon::runner $::jcode::provider::home
+    }
     set code [jcode::web::init $state [origin]]
     return [list $srv $code]
+}
+
+# GET /api/cloud: the instances of jcode. POST /api/cloud/reap: ends
+# each instance after its deadline.
+proc jcode::daemon::Cloud {ch m verb} {
+    if {[jcode::cloud::check] ne ""} { return [Err $ch 409 [jcode::cloud::check]] }
+    if {$m eq "GET" && $verb eq ""} {
+        set rows [lmap i [jcode::cloud::instances] {
+            jcode::u::jo id [jcode::u::js [dict get $i id]] job [jcode::u::js [dict get $i job]] type [jcode::u::js [dict get $i type]] \
+                state [jcode::u::js [dict get $i state]] deadline [jcode::u::jn [dict get $i deadline]]
+        }]
+        return [Json $ch 200 [jcode::u::jo instances [jcode::u::jl $rows]]]
+    }
+    if {$m eq "POST" && $verb eq "reap"} {
+        return [Json $ch 200 [jcode::u::jo reaped [jcode::u::jl [lmap i [jcode::cloud::reap] { jcode::u::js $i }]]]]
+    }
+    Err $ch 404 "no such path"
 }
 
 proc jcode::daemon::Json {ch code body {extra {}}} {
@@ -178,6 +201,7 @@ proc jcode::daemon::Api {req} {
         }
     }
     lassign $parts top id verb
+    if {$top eq "cloud"} { return [Cloud $ch $m $id] }
     if {$top ne "agents"} { return [Err $ch 404 "no such path"] }
     if {$id eq ""} {
         if {$m eq "GET"} {
@@ -185,7 +209,7 @@ proc jcode::daemon::Api {req} {
         }
         if {$m eq "POST"} {
             set o [dict filter $body script {k v} { expr {$k in {model dir brief level net run max_turns max_tokens max_out
-                idle_timeout exec_timeout mem write env checks base}} }]
+                idle_timeout exec_timeout mem write env checks base instance_type}} }]
             set o [dict merge [dict create level [dict get $config isolation] max_turns [dict get $config max_turns] \
                 max_tokens [dict get $config max_tokens] max_out [dict get $config max_out] \
                 idle_timeout [dict get $config idle_timeout] exec_timeout [dict get $config exec_timeout] mem [dict get $config mem]] $o]

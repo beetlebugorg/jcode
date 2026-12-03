@@ -19,7 +19,7 @@ The level of isolation applies to the commands of the `run` tool ([Isolation](..
 | `--dir DIR` | The work folder. It must exist, unless `--clone` makes it. |
 | `--model MODEL` | The model id of Bedrock, such as `us.amazon.ergo-1.0`, or `fake:FILE`: the fake provider with the steps of FILE ([Configuration](../configuration.md#models)). |
 | `--brief FILE` | The file of the task. |
-| `--isolation LEVEL` | `none`, `process`, or `vm`. The default is `isolation` of `config.json`, else `process`. |
+| `--isolation LEVEL` | `none`, `process`, `vm`, or `cloud`. The default is `isolation` of `config.json`, else `process`. |
 | `--net` | Gives the commands of the agent the network. |
 | `--run MODE` | The `run` tool: `off` (the default), `all` (a shell), or `WORD,WORD` (only the commands whose first word is in the list, with no shell syntax). |
 | `--max-turns N` | The cap of model calls. The default is 40. |
@@ -34,6 +34,7 @@ The level of isolation applies to the commands of the `run` tool ([Isolation](..
 | `--clone URL` | Makes DIR as a git clone of URL (a path or a URL). Needs `--branch`. |
 | `--branch NAME` | The new branch of the clone. |
 | `--seed-cache DIR` | Copies DIR into the clone, such as a build cache. Needs `--clone`. |
+| `--instance-type TYPE` | The EC2 type of the instance at the level `cloud`. The default is `instance_type` of the config. |
 
 ## Examples
 
@@ -57,7 +58,7 @@ agent/readme
 |---|---|
 | `start needs --dir` | `--dir`, `--model`, or `--brief` is missing. |
 | `400: no folder DIR` | The work folder does not exist. |
-| `400: no isolation level "LEVEL": use one of none, process, vm` | A bad `--isolation`. |
+| `400: no isolation level "LEVEL": use one of none, process, vm, cloud` | A bad `--isolation`. |
 | `400: the host gives no process isolation: …` | The host or the program has no isolated threads ([Platforms](../../platforms.md)). |
 | `400: no guest image "ztcl-guest" in the store of ztcl::vm: …` | The level `vm` needs the guest image ([Run an agent in a VM](../../guides/vm.md)). |
 | `--clone needs --branch, and --branch needs --clone` | Give both. |
@@ -66,6 +67,6 @@ agent/readme
 ```console
 $ jcode start --dir nowhere --model fake:run.json --brief brief.md
 jcode: 400: no folder …/nowhere
-$ jcode start --dir hello --model fake:run.json --brief brief.md --isolation cloud
-jcode: 400: no isolation level "cloud": use one of none, process, vm
+$ jcode start --dir hello --model fake:run.json --brief brief.md --isolation moon
+jcode: 400: no isolation level "moon": use one of none, process, vm, cloud
 ```

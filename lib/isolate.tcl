@@ -28,7 +28,7 @@
 # the command ends, and gives {code CODE output TEXT}.
 
 namespace eval jcode::isolate {
-    variable levels {none process vm}
+    variable levels {none process vm cloud}
     variable outMax 60000
     variable seq 0
     variable vmImage ztcl-guest
@@ -56,6 +56,7 @@ proc jcode::isolate::check {level} {
     if {$level ni $levels} { return "no isolation level \"$level\": use one of [join $levels {, }]" }
     switch $level {
         none { return "" }
+        cloud { return [jcode::cloud::check] }
         process {
             if {[llength [info commands ::thread::create]] == 0} { return "the daemon has no capability thread" }
             if {[catch {

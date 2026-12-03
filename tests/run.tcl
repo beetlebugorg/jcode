@@ -8,7 +8,7 @@
 
 set here [file dirname [file normalize [info script]]]
 set ::srcRoot [file dirname $here]
-foreach f {name util paths isolate tools sigv4 provider agent http daemon cbor webauthn sig web cli tui chat} {
+foreach f {name util paths isolate tools sigv4 provider agent http daemon cbor webauthn sig web cli tui chat cloud} {
     source [file join $::srcRoot lib $f.tcl]
 }
 set ::passed 0

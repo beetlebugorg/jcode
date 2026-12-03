@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The isolation level `cloud`: one agent on its own EC2 Spot instance, which ends after the one task. The commits come back as the branch `jcode/ID`. Each AWS call assumes the role `jcode-caller`. `jcode cloud ls` and `jcode cloud reap`, and the limits `max_instances`, `day_usd`, and `limit_s`. A fake driver runs the same protocol on this machine for the tests.
+- `jcode` with no command: a chat with a new agent in the current folder (`jcode TEXT`, `jcode -c`, `jcode ls`, `jcode config`).
 - The project is now jcode: the program, the command, the Tcl namespace `jcode`, the repository, and the site. With no state folder `~/.local/state/jcode`, jcode uses the folder `~/.local/state/roost` of an earlier install. jcode reads no environment variable of the old name, so no variable changes.
 - jcode is a ztcl project (`ztcl.project`): `ztcl build` makes the program `build/jcode`, and `ztcl test` runs the tests that need no capability. The launcher of the source tree is `bin/jcode`.
 - The repository has no binary file. The pictures of the docs come from a scripted run with the fake provider at the docs build (`tools/shots.mjs`), and CI runs the examples of the command reference (`tools/doc-examples.tcl`).
