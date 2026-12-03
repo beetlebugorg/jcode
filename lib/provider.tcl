@@ -24,11 +24,17 @@ namespace eval harness::provider {
     variable region us-east-1
 }
 
+# No catch may span a yield, so each step before and after the wait has
+# its own catch, and the call never throws.
 proc harness::provider::call {model req} {
     if {[string match fake:* $model]} {
         return [Fake [string range $model 5 end] $req]
     }
     Bedrock $model $req
+}
+
+proc harness::provider::Fail {text} {
+    dict create ok 0 error $text
 }
 
 # The parts of a reply message as a dict: texts, uses, and the message.
@@ -50,10 +56,12 @@ proc harness::provider::Parts {msgTree} {
 proc harness::provider::Bedrock {model req} {
     variable region
     set dir [dict get $req dir]
-    set messages "\[[join [dict get $req messages] ,]\]"
-    harness::u::spit [file join $dir req-messages.json] $messages 0o600
-    harness::u::spit [file join $dir req-system.json] [harness::u::ja [harness::u::jo text [harness::u::js [dict get $req system]]]] 0o600
-    harness::u::spit [file join $dir req-tools.json] [dict get $req tools] 0o600
+    if {[catch {
+        set messages "\[[join [dict get $req messages] ,]\]"
+        harness::u::spit [file join $dir req-messages.json] $messages 0o600
+        harness::u::spit [file join $dir req-system.json] [harness::u::ja [harness::u::jo text [harness::u::js [dict get $req system]]]] 0o600
+        harness::u::spit [file join $dir req-tools.json] [dict get $req tools] 0o600
+    } e]} { return [Fail "the request files: $e"] }
     set cfg [harness::u::jo maxTokens [harness::u::jn [dict get $req maxTokens]]]
     set cmd [list aws bedrock-runtime converse --region $region --model-id $model --output json \
         --messages file://[file join $dir req-messages.json] \
@@ -65,14 +73,18 @@ proc harness::provider::Bedrock {model req} {
     if {[dict get $r code] != 0 || ![ztcl::json valid $out]} {
         return [dict create ok 0 error "the aws program failed (exit [dict get $r code]): [harness::u::line $out 400]"]
     }
-    set tree [ztcl::json parse -typed $out]
-    set msg [harness::u::tget $tree output message]
-    if {$msg eq ""} { return [dict create ok 0 error "a reply with no message"] }
-    set d [Parts $msg]
-    dict set d ok 1
-    dict set d stop [harness::u::tval [harness::u::tget $tree stopReason]]
-    dict set d in [harness::u::tval [harness::u::tget $tree usage inputTokens]]
-    dict set d out [harness::u::tval [harness::u::tget $tree usage outputTokens]]
+    if {[catch {
+        set tree [ztcl::json parse -typed $out]
+        set msg [harness::u::tget $tree output message]
+        if {$msg eq ""} { error "a reply with no message" }
+        set d [Parts $msg]
+        dict set d ok 1
+        dict set d stop [harness::u::tval [harness::u::tget $tree stopReason]]
+        foreach {k key} {in inputTokens out outputTokens} {
+            set n [harness::u::tval [harness::u::tget $tree usage $key]]
+            dict set d $k [expr {[string is integer -strict $n] ? $n : 0}]
+        }
+    } e]} { return [Fail "a bad reply: $e"] }
     return $d
 }
 
@@ -80,13 +92,20 @@ proc harness::provider::Bedrock {model req} {
 # tools (a list of {name, input}), in, out, delay (ms), and error. Past
 # the end of the script, each reply is the text "done." with no tool.
 proc harness::provider::Fake {path req} {
-    set steps [ztcl::json parse -typed [harness::u::slurp $path]]
-    set n [dict get $req turn]
-    set step [harness::u::tget $steps $n]
-    if {$step eq ""} { set step {object {text {string done.}}} }
-    set delay [harness::u::tval [harness::u::tget $step delay]]
+    if {[catch {
+        set steps [ztcl::json parse -typed [harness::u::slurp $path]]
+        set n [dict get $req turn]
+        set step [harness::u::tget $steps $n]
+        if {$step eq ""} { set step {object {text {string done.}}} }
+        set delay [harness::u::tval [harness::u::tget $step delay]]
+    } e]} { return [Fail "the fake script: $e"] }
     after [expr {$delay eq "" ? 1 : $delay}] [list [info coroutine]]
     yield
+    if {[catch {FakeReply $step $n} d]} { return [Fail "the fake script: $d"] }
+    return $d
+}
+
+proc harness::provider::FakeReply {step n} {
     set err [harness::u::tval [harness::u::tget $step error]]
     if {$err ne ""} { return [dict create ok 0 error $err] }
     set blocks {}

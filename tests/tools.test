@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# The file tools and the run tool at the level none, in a coroutine.
+
+set w [tmpdir tools]
+set out [tmpdir tools-out]
+file link -symbolic $w/esc $out
+set root [harness::paths::root $w]
+
+# Runs a tool in a coroutine and gives {ok text}.
+proc tool {name in {mode all}} {
+    set ::toolDone ""
+    set iso [harness::isolate::open none $::root 0 $mode]
+    coroutine toolco apply {{iso name in} {
+        set ::toolDone [harness::tools::call $::root $iso $name $in]
+    }} $iso $name $in
+    waitFor {expr {$::toolDone ne ""}}
+    list [dict get $::toolDone ok] [dict get $::toolDone text]
+}
+
+test tools-1 {write, read, and edit a file} -body {
+    list [tool write_file {path d/a.txt content "one\ntwo\nthree"}] [tool read_file {path d/a.txt offset 2 limit 1}] \
+        [tool edit_file {path d/a.txt old two new TWO}] [tool read_file {path d/a.txt}]
+} -result {{1 {wrote 13 characters to d/a.txt}} {1 two} {1 {edited d/a.txt}} {1 {one
+TWO
+three}}}
+
+test tools-2 {an edit needs one occurrence} -body {
+    tool write_file {path b.txt content "x x"}
+    tool edit_file {path b.txt old x new y}
+} -result {0 {error: old occurs 2 times; it must occur once}}
+
+test tools-3 {the file tools refuse each escape} -body {
+    lmap {n in} {
+        read_file {path ../x} write_file {path esc/x content y} write_file {path /tmp/x content y}
+        edit_file {path esc/../../x old a new b} list_files {path ..} search {pattern . path esc}
+    } { lindex [tool $n $in] 1 }
+} -result [lrepeat 6 {error: path is outside the work folder*}] -match glob
+
+test tools-4 {nothing was written outside} -body {
+    glob -nocomplain -directory $out *
+} -result {}
+
+test tools-5 {list and search} -body {
+    list [tool list_files {}] [tool search {pattern TW}]
+} -result {{1 {b.txt
+d/
+d/a.txt
+esc}} {1 {d/a.txt:2: TWO}}}
+
+test tools-6 {the run tool runs in the work folder and gives the exit code} -body {
+    tool run {command "pwd; echo err 1>&2; exit 3"}
+} -result "0 {exit 3\n$root\nerr\n}"
+
+test tools-7 {an allow list refuses another first word and shell syntax} -body {
+    list [tool run {command "ls b.txt"} {ls echo}] [tool run {command "cat b.txt"} {ls echo}] [tool run {command "echo a; touch z"} {ls echo}] [file exists $w/z]
+} -result {{1 {exit 0
+b.txt
+}} {0 {error: the run tool of this agent allows only: ls echo}} {1 {exit 0
+a; touch z
+}} 0}
+
+test tools-8 {the tool list has run only when it is on} -body {
+    list [string match *\"run\"* [harness::tools::config 0]] [string match *\"run\"* [harness::tools::config 1]]
+} -result {0 1}

@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# Runs the offline tests with the capabilities that they need. The
+# thread memory limit of 256 MiB is the limit of the test of the
+# isolation level process. LIVE=1 also runs the smoke test with AWS
+# Bedrock (tests/live.test), which makes one or two model calls.
+
+here=$(cd "$(dirname "$0")/.." && pwd)
+envs="--exec-env HOME=$HOME --exec-env PATH=$PATH"
+for v in AWS_PROFILE AWS_REGION AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE; do
+    eval "val=\${$v:-}"
+    [ -n "$val" ] && envs="$envs --exec-env $v=$val"
+done
+# shellcheck disable=SC2086
+exec "${ZTCL:-ztcl}" --allow file,channels,exec,socket,clock,event,thread,meter,vm \
+    --thread-mem 268435456 --exec-timeout 120000 $envs \
+    --tclsh "$here/tests/run.tcl" --tmp "${TMPDIR:-/tmp}" ${LIVE:+--live} "$@"

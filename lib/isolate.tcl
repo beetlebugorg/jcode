@@ -89,20 +89,24 @@ proc harness::isolate::argv {h command dir} {
     list /bin/sh -c {cd -- "$1" && shift && exec "$@"} sh $dir {*}$words
 }
 
-# Runs COMMAND. Must run in a coroutine; it yields until the end.
+# Runs COMMAND. Must run in a coroutine; it yields until the end. It
+# gives an error as the code 126 and its text: no `catch` of ztcl may
+# span a `yield` (see docs/dev/design.md), so this proc never throws.
 proc harness::isolate::run {h command} {
     variable outMax
-    switch [dict get $h level] {
+    set level [dict get $h level]
+    set dir [expr {$level eq "vm" ? "/work" : [dict get $h dir]}]
+    if {[catch {argv $h $command $dir} cmd]} {
+        return [dict create code 126 output "error: $cmd"]
+    }
+    switch $level {
         none {
-            set cmd [argv $h $command [dict get $h dir]]
             set r [Pipe [list {*}$cmd < /dev/null 2>@1]]
         }
         process {
-            set cmd [argv $h $command [dict get $h dir]]
             set r [Thread [dict get $h thread] $cmd]
         }
         vm {
-            set cmd [argv $h $command /work]
             set opts [list -isolation vm -share [list [dict get $h dir] /work rw]]
             if {[dict get $h net]} { lappend opts -net nat }
             set r [Pipe [list {*}$opts {*}$cmd < /dev/null 2>@1]]
@@ -119,7 +123,9 @@ proc harness::isolate::run {h command} {
 # Runs a pipeline of the host (or of a guest, with -isolation vm) with
 # the output on a channel, and yields until its end.
 proc harness::isolate::Pipe {cmd} {
-    set ch [::open |$cmd r]
+    if {[catch {::open |$cmd r} ch]} {
+        return [dict create code 127 output "error: $ch"]
+    }
     fconfigure $ch -blocking 0 -translation binary
     fileevent $ch readable [list [info coroutine]]
     set out ""
@@ -156,7 +162,9 @@ proc harness::isolate::Thread {t cmd} {
     }} $cmd]
     set co [info coroutine]
     trace add variable $var write [list apply {{co args} { after 0 [list $co] }} $co]
-    thread::send -async $t $script $var
+    if {[catch {thread::send -async $t $script $var} e]} {
+        return [dict create code 127 output "error: $e"]
+    }
     harness::isolate::Running $t
     yield
     harness::isolate::Running ""

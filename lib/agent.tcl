@@ -331,11 +331,26 @@ proc harness::agent::AddUser {id input} {
     SaveMessages $id
 }
 
+# No catch of ztcl may span a yield: in ztcl 1.0.0-beta.7 the resume of
+# a coroutine from the event loop inside such a catch ends the process.
+# So the loop has no catch around it. An error of the loop goes to
+# `bgerror`, and Reap ends each running agent whose loop is gone.
 proc harness::agent::Loop {id input} {
-    if {[catch {Run $id $input} e o]} {
-        End $id "fault: [harness::u::line $e 300]"
-        puts stderr "agent $id: [dict get $o -errorinfo]"
+    Run $id $input
+}
+
+proc harness::agent::Reap {msg} {
+    variable A
+    foreach id [array names A] {
+        if {[dict get $A($id) state] eq "running" && [llength [info commands [Co $id]]] == 0} {
+            End $id "fault: [harness::u::line $msg 300]"
+        }
     }
+}
+
+proc ::bgerror {msg} {
+    puts stderr "background error: $msg\n$::errorInfo"
+    catch {harness::agent::Reap $msg}
 }
 
 proc harness::agent::Run {id input} {

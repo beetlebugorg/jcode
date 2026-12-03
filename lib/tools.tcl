@@ -52,6 +52,14 @@ proc harness::tools::config {run} {
 # Runs the tool NAME with the input dict IN for the agent with the work
 # folder ROOT and the isolation handle ISO. Gives {ok 0|1 text TEXT}.
 proc harness::tools::call {root iso name in} {
+    # The run tool yields, and no catch may span a yield.
+    if {$name eq "run"} {
+        if {![dict exists $in command]} { return [dict create ok 0 text "error: the input needs \"command\""] }
+        set r [harness::isolate::run $iso [dict get $in command]]
+        set out [dict get $r output]
+        if {[dict get $r code] == 126 && [string match error:* $out]} { return [dict create ok 0 text $out] }
+        return [dict create ok [expr {[dict get $r code] == 0}] text "exit [dict get $r code]\n$out"]
+    }
     if {[catch {Do $root $iso $name $in} r]} {
         return [dict create ok 0 text "error: $r"]
     }
@@ -121,7 +129,7 @@ proc harness::tools::Do {root iso name in} {
             set out {}
             foreach f $files {
                 if {[string index $f end] eq "/"} continue
-                set abs [harness::paths::resolve $root $f]
+                if {[catch {harness::paths::resolve $root $f} abs] || ![file isfile $abs]} continue
                 if {[file size $abs] > 1000000} continue
                 if {[catch {harness::u::slurp $abs} text]} continue
                 set n 0
@@ -135,10 +143,6 @@ proc harness::tools::Do {root iso name in} {
                 if {[llength $out] >= $searchMax} break
             }
             return [dict create ok 1 text [expr {[llength $out] ? [join $out \n] : "no match"}]]
-        }
-        run {
-            set r [harness::isolate::run $iso [Arg $in command]]
-            return [dict create ok [expr {[dict get $r code] == 0}] text "exit [dict get $r code]\n[dict get $r output]"]
         }
         default { error "no tool \"$name\"" }
     }
