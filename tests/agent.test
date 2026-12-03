@@ -251,3 +251,12 @@ test agent-22 {the usage text keeps its placeholders} -body {
     set u [harness::cli::usage]
     list [string match "*--check NAME=COMMAND*" $u] [string match "*--branch NAME*" $u] [string match "usage: $::harness::NAME COMMAND*" $u]
 } -result {1 1 1}
+
+test agent-23 {a reply that stops at the output cap with no text and no tool call gets a larger cap, not a nudge} -body {
+    set m [fake {[{"stop":"max_tokens"},{"stop":"max_tokens"}]}]
+    set id [harness::agent::start [dict create model $m dir $w brief go max_out 1000]]
+    waitFor {expr {[state $id] ne "running"}}
+    set notes [lmap e [harness::agent::read $id 0] { if {[dict get $e kind] ne "note"} continue; dict get $e text }]
+    list [state $id] [llength $notes] [string match "*cap of 1000 tokens*the next call has 2000" [lindex $notes 0]] \
+        [string match "*cap of 2000 tokens*the next call has 4000" [lindex $notes 1]] [dict get [harness::agent::meta $id] nudges]
+} -result {done 2 1 1 0}

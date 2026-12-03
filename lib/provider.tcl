@@ -155,6 +155,8 @@ proc harness::provider::FakeReply {step n} {
     set d [Parts $msg]
     dict set d ok 1
     dict set d stop [expr {$i > 0 ? "tool_use" : "end_turn"}]
+    set stop [harness::u::tval [harness::u::tget $step stop]]
+    if {$stop ne ""} { dict set d stop $stop }
     foreach {k v} {in 100 out 20 cache_read 0 cache_write 0} {
         set x [harness::u::tval [harness::u::tget $step $k]]
         dict set d $k [expr {$x eq "" ? $v : $x}]

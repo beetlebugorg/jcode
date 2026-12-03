@@ -50,6 +50,8 @@ namespace eval harness::agent {
     # retryMs, then twice as long each time.
     variable retries 5
     variable retryMs 2000
+    # The most output tokens of one call when a reply stops at the cap.
+    variable outLimit 32000
     variable defaults {level none net 0 run off max_turns 40 max_tokens 400000 max_out 4096
         idle_timeout 300 exec_timeout 1800 mem "" write {} env {} checks {} base ""}
 }
@@ -516,7 +518,7 @@ proc harness::agent::Nudge {id r} {
     variable maxNudges
     set text [join [dict get $r texts] \n]
     if {[string trim $text] eq ""} {
-        set kind empty
+        set kind "empty (stop: [dict get $r stop])"
         set note "Your last reply was empty. Go on with a tool call. Keep the input of each call small."
     } elseif {[regexp {"(name|tool|toolName|function)"\s*:\s*"(read_file|write_file|edit_file|list_files|search|run|check|finish|ask_coordinator)"} $text]
               || [regexp {<(tool_call|function_call|invoke)\M} $text]} {
@@ -545,9 +547,14 @@ proc harness::agent::Run {id input {why ""}} {
     variable Iso
     variable Await
     variable system
+    variable outLimit
     while 1 {
         AddUser $id $input $why
         set why ""
+        # A reply can stop at the output cap with no tool call: the
+        # reasoning of the model used each token. Then the next call has
+        # twice the cap, up to outLimit.
+        set boost 0
         while 1 {
             set m $A($id)
             if {[dict get $m turns] >= [dict get $m max_turns]} {
@@ -560,7 +567,7 @@ proc harness::agent::Run {id input {why ""}} {
             }
             set req [dict create system $system messages $M($id) \
                 tools [harness::tools::config [expr {[dict get $m run] ne "off"}] [dict keys [dict get $m checks]]] \
-                maxTokens [dict get $m max_out] turn [dict get $m turns] dir [Dir $id]]
+                maxTokens [expr {min([dict get $m max_out] << $boost, max($outLimit, [dict get $m max_out]))}] turn [dict get $m turns] dir [Dir $id]]
             variable retries
             variable retryMs
             set wait $retryMs
@@ -590,6 +597,13 @@ proc harness::agent::Run {id input {why ""}} {
             }
             foreach t [dict get $r texts] { Log $id agent $t }
             if {[llength [dict get $r uses]] == 0} {
+                set cap [dict get $req maxTokens]
+                if {[dict get $r stop] eq "max_tokens" && [string trim [join [dict get $r texts] ""]] eq "" && $cap < $outLimit} {
+                    incr boost
+                    Log $id note "the reply stopped at the output cap of $cap tokens with no text and no tool call (the reasoning used the cap): the next call has [expr {min($cap * 2, $outLimit)}]"
+                    SaveMeta $id
+                    continue
+                }
                 if {[Nudge $id $r]} {
                     SaveMeta $id
                     continue
@@ -598,6 +612,7 @@ proc harness::agent::Run {id input {why ""}} {
                 break
             }
             dict set A($id) nudges 0
+            set boost 0
             lappend M($id) [dict get $r message]
             SaveMessages $id
             SaveMeta $id
