@@ -176,12 +176,12 @@ test isolate-18 {a message of the shell names "sh", not the marker of the comman
     runIn $h {./no-such-program}
 } -match glob -result {127 {sh: *no-such-program*}}
 
-test isolate-19 {process: TMPDIR is a writable folder of the scratch folder} -constraints process -body {
+test isolate-19 {process: TMPDIR is a writable folder of the scratch folder, and HOME is the home folder} -constraints process -body {
     set sc [tmpdir iso-scratch]
     set h [harness::isolate::open process $wroot 0 all [dict create scratch $sc]]
-    set r [runIn $h {d=$(mktemp -d) && echo ok > "$d/f" && cat "$d/f" && case "$d" in "$TMPDIR"/*) echo inside;; esac}]
+    set r [runIn $h {d=$(mktemp -d) && echo ok > "$d/f" && cat "$d/f" && case "$d" in "$TMPDIR"/*) echo inside;; esac; echo "$HOME"}]
     harness::isolate::close $h
-    set r
-} -result {0 {ok
-inside}}
+    set lines [split [lindex $r 1] \n]
+    list [lindex $r 0] [lrange $lines 0 1] [expr {[lindex $lines 2] eq $::harness::provider::home && [lindex $lines 2] ne ""}]
+} -result {0 {ok inside} 1}
 
