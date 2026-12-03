@@ -79,7 +79,7 @@ proc jcode::sigv4::Key {secret date region service} {
 # X-Amz-Date, X-Amz-Security-Token (with a token), and Authorization.
 # It gives the steps too, for the tests: a dict with headers, creq,
 # sts, and sig.
-proc jcode::sigv4::sign {method host path query headers body region service creds amzdate} {
+proc jcode::sigv4::sign {method host path query headers body region service creds amzdate {payload ""}} {
     set date [string range $amzdate 0 7]
     dict set headers Host $host
     dict set headers X-Amz-Date $amzdate
@@ -100,7 +100,9 @@ proc jcode::sigv4::sign {method host path query headers body region service cred
     set q [join [lsort $q] &]
     set uri [Enc $path 0]
     if {$uri eq ""} { set uri / }
-    set creq [join [list $method $uri $q $lines $signed [Sha $body]] \n]
+    # PAYLOAD: the hash of a body of bytes, or UNSIGNED-PAYLOAD (S3).
+    if {$payload eq ""} { set payload [Sha $body] }
+    set creq [join [list $method $uri $q $lines $signed $payload] \n]
     set scope $date/$region/$service/aws4_request
     set sts [join [list AWS4-HMAC-SHA256 $amzdate $scope [Sha $creq]] \n]
     set sig [Hex [Mac [Key [dict get $creds secret] $date $region $service] $sts]]

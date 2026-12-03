@@ -44,7 +44,7 @@ namespace eval jcode::agent {
         max_out int in int out int cache_read int cache_write int created int updated int seq int
         nudges int model_ms int tool_ms int idle_ms int paused int idle_timeout int exec_timeout int mem string
         write string env string checks string base string
-        job string instance string instance_type string launched int deadline int instance_usd string interrupts int saves string rseq int max_usd string price string market string restarts int prior_usd string}}
+        job string instance string instance_type string launched int deadline int instance_usd string interrupts int saves string rseq int max_usd string price string market string restarts int prior_usd string callsign string}}
     variable resumable {asks done stalled failed}
     # The retries of a model call that failed in a way that can pass
     # (throttling, a server error, the network), with a wait of
@@ -85,7 +85,7 @@ proc jcode::agent::init {stateRoot} {
         }
         set A($id) [dict merge {cache_read 0 cache_write 0 report "" updated 0 nudges 0 model_ms 0 tool_ms 0 idle_ms 0 paused 0
             idle_timeout 300 exec_timeout 1800 mem "" write {} env {} checks {} base ""
-            job "" instance "" instance_type "" launched 0 deadline 0 instance_usd "" interrupts 0 saves {} rseq 0 max_usd "" price {} market spot restarts 0 prior_usd ""} $m]
+            job "" instance "" instance_type "" launched 0 deadline 0 instance_usd "" interrupts 0 saves {} rseq 0 max_usd "" price {} market spot restarts 0 prior_usd "" callsign ""} $m]
         # The states of version 0.
         switch [dict get $A($id) state] {
             waiting { dict set A($id) state [expr {[dict get $A($id) question] ne "" ? "asks" : "stalled"}] }
@@ -242,7 +242,7 @@ proc jcode::agent::start {opts} {
         max_out [dict get $o max_out] in 0 out 0 cache_read 0 cache_write 0 created [jcode::u::now] \
         updated [jcode::u::now] seq 0 nudges 0 model_ms 0 tool_ms 0 idle_ms 0 paused 0 \
         job "" instance "" instance_type "" launched 0 deadline 0 instance_usd "" interrupts 0 saves {} rseq 0 \
-        max_usd [dict get $o max_usd] price [dict get $o price] market "" restarts 0 prior_usd ""]
+        max_usd [dict get $o max_usd] price [dict get $o price] market "" restarts 0 prior_usd "" callsign ""]
     foreach k {idle_timeout exec_timeout mem write env checks base} { dict set A($id) $k [dict get $o $k] }
     set M($id) {}
     set Iso($id) $iso
@@ -258,6 +258,30 @@ proc jcode::agent::Co {id} { return ::jcode::agent::co_$id }
 
 # Starts an agent at the level cloud: its loop runs on an instance, and a
 # poll mirrors its transcript and meta (lib/cloud.tcl).
+# The callsigns of the cloud agents: bird names, plain ASCII. An agent
+# keeps its callsign for the life of its job, also across a restart; a
+# callsign is free again when its agent ends.
+namespace eval jcode::agent {
+    variable birds {kestrel osprey heron swift merlin wren tern harrier plover egret lark pipit dunlin avocet curlew
+        fulmar gannet shrike martin siskin linnet finch robin thrush raven rook jackdaw magpie jay starling
+        sparrow bunting warbler chiffchaff whinchat stonechat wheatear redstart nightjar hoopoe kingfisher bittern
+        crane stork ibis spoonbill grebe coot moorhen rail crake snipe woodcock godwit whimbrel sanderling
+        knot ruff stint redshank greenshank sandpiper turnstone oystercatcher lapwing skua petrel shearwater
+        puffin guillemot razorbill eider teal wigeon pintail garganey shoveler pochard scaup goldeneye smew
+        goosander merganser kite buzzard goshawk hobby peregrine owl}
+}
+
+proc jcode::agent::Callsign {} {
+    variable A
+    variable birds
+    set used {}
+    foreach id [array names A] {
+        if {[dict exists $A($id) callsign] && [dict get $A($id) state] in {running queued asks}} { lappend used [dict get $A($id) callsign] }
+    }
+    foreach b $birds { if {$b ni $used} { return $b } }
+    for {set n 2} {1} {incr n} { foreach b $birds { if {"$b$n" ni $used} { return $b$n } } }
+}
+
 proc jcode::agent::StartCloud {o dir} {
     variable A
     variable M
@@ -265,6 +289,7 @@ proc jcode::agent::StartCloud {o dir} {
     if {$why ne ""} { error $why }
     set id [NextId 1]
     set o [dict replace $o dir $dir]
+    if {![dict exists $o callsign] || [dict get $o callsign] eq ""} { dict set o callsign [Callsign] }
     if {[catch {jcode::cloud::begin $id $o} c]} {
         if {![jcode::cloud::waitsForRoom $c]} { error [jcode::cloud::Redact $c] }
         # No Spot room now: the job waits in the queue, and the daemon
@@ -293,7 +318,8 @@ proc jcode::agent::Record {id o c} {
         base [dict get $c base] job [dict get $c job] instance [dict get $c instance] instance_type [dict get $c instance_type] \
         launched [dict get $c launched] deadline [dict get $c deadline] instance_usd "" interrupts 0 \
         saves [expr {[dict exists $o save] ? [dict keys [dict get $o save]] : {}}] rseq 0 \
-        max_usd [dict get $o max_usd] price [dict get $o price] market [dict get $c market] restarts 0 prior_usd ""]
+        max_usd [dict get $o max_usd] price [dict get $o price] market [dict get $c market] restarts 0 prior_usd "" \
+        callsign [dict get $o callsign]]
     set M($id) {}
     jcode::u::spit [file join [Dir $id] brief.txt] [dict get $o brief] 0o600
     if {$queued} {
@@ -347,6 +373,7 @@ proc jcode::agent::restart {id start usd} {
         max_turns [dict get $A($id) max_turns] max_tokens [dict get $A($id) max_tokens] max_out [dict get $A($id) max_out] \
         idle_timeout [dict get $A($id) idle_timeout] exec_timeout [dict get $A($id) exec_timeout] \
         max_usd [dict get $A($id) max_usd] price [dict get $A($id) price] base [dict get $A($id) base] start $start \
+        callsign [dict get $A($id) callsign] \
         instance_type [dict get $A($id) instance_type] \
         brief "[jcode::u::slurp [file join [Dir $id] brief.txt]]\n\nA Spot interruption stopped an earlier run of this task. Its work is the last commit (WIP) of the branch; the text of that commit has its state. Read `git show --stat HEAD` first, and go on from there."]
     dict incr A($id) restarts

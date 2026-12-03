@@ -28,6 +28,8 @@
 # (jcode::isolate::program), so a slow call does not stop the event loop.
 
 namespace eval jcode::cloud {
+    # The folder of main.tcl, for the workers of a shared box.
+    variable srcDir [file dirname [file dirname [file normalize [info script]]]]
     # The rules that end the brief of each cloud job.
     variable rules "Rules of this job:
 - Commit with the git identity that the repository has. Do not run `git config`, and do not use `--author` or `-c user.*`.
@@ -36,10 +38,10 @@ namespace eval jcode::cloud {
     variable defaults {driver aws bucket "" store "" region us-east-1 instance_type c7g.2xlarge
         profile jcode-caller subnet "" security_group "" worker_role_id "" aws aws
         cache {} path {}
-        max_instances 8 day_usd 20 limit_s 7200 poll_ms 2000 reap_ms 300000 queue_ms 60000 answer_s 1800
+        max_instances 8 day_usd 20 limit_s 7200 poll_ms 30000 reap_ms 300000 queue_ms 60000 answer_s 1800
         prices {c7g.2xlarge 0.12 t4g.micro 0.004 t4g.small 0.007 t4g.medium 0.014}
         prices_on_demand {c7g.2xlarge 0.29 t4g.micro 0.0084 t4g.small 0.0168 t4g.medium 0.0336 c7a.8xlarge 1.642}
-        market spot spot_vcpu ""
+        market spot spot_vcpu "" spot_reserve 4 pack 1
         ztcl_version 1.0.0-beta.8
         ztcl_sha256 "" disk_gb 30}
     variable conf {}
@@ -94,6 +96,19 @@ proc jcode::cloud::Run {cmd {limit 120}} {
     exec {*}$cmd 2>@1
 }
 
+# 1 when this call goes to AWS by a direct request (lib/awsapi.tcl), not
+# by a start of the aws program: in the daemon, in a coroutine.
+proc jcode::cloud::Native {} {
+    variable conf
+    if {$::jcode::cloud::onInstance || $conf eq "" || [dict get $conf driver] ne "aws"} { return 0 }
+    jcode::aws::on
+}
+
+# The profile, the region, and the bucket of the direct requests.
+proc jcode::cloud::Pr {} { variable conf; dict get $conf profile }
+proc jcode::cloud::Rg {} { variable conf; dict get $conf region }
+proc jcode::cloud::Bk {store} { string range $store 5 end }
+
 proc jcode::cloud::Aws {args} {
     variable conf
     Run [list [dict get $conf aws] --profile [dict get $conf profile] --region [dict get $conf region] --output json {*}$args]
@@ -125,12 +140,12 @@ proc jcode::cloud::Redact {text} {
 # file or folder RESULT of the tree as result.tgz. The command stops
 # 2 min before the time limit of the instance, so its log comes back.
 proc jcode::cloud::CommandJob {store job dir work j cacheS} {
-    set p jobs/$job/out
+    set p [Key $job out]
     set log $dir/log.txt
     set ex $dir/exit.txt
     file delete $ex
     set script $dir/job.sh
-    if {![get $store jobs/$job/in/job.sh $script]} { jcode::u::spit $script "" }
+    if {![get $store [Key $job in]/job.sh $script]} { jcode::u::spit $script "" }
     set env [expr {[dict exists $j env] ? [dict get $j env] : {}}]
     set exports ""
     dict for {k v} $env {
@@ -192,7 +207,7 @@ proc jcode::cloud::runCmd {o out} {
     set id r[clock seconds]
     set c [begin $id $o]
     set inst [dict get $c instance]
-    set p jobs/[dict get $c job]/out
+    set p [Key [dict get $c job] out]
     set store [Store]
     file mkdir $out
     puts "jcode: $inst ([dict get $c instance_type], [dict get $c market]) runs the command; time limit [expr {([dict get $c deadline] - [dict get $c launched]) / 60}] min"
@@ -270,6 +285,7 @@ proc jcode::cloud::put {store key file} {
         file rename -force $dst.part $dst
         return
     }
+    if {[Native]} { return [jcode::aws::put [Pr] [Rg] [Bk $store] $key $file] }
     Run [list {*}[S3] s3 cp --only-show-errors --no-progress $file $store/$key]
 }
 
@@ -288,6 +304,13 @@ proc jcode::cloud::get {store key file} {
         file copy -force $src $file
         return 1
     }
+    if {!$::jcode::cloud::onInstance && [Mirrored $key] && [info exists ::jcode::cloud::syncAt]} {
+        set src [file join [MirrorDir] [string range $key 5 end]]
+        if {![file exists $src]} { return 0 }
+        file copy -force $src $file
+        return 1
+    }
+    if {[Native]} { return [jcode::aws::get [Pr] [Rg] [Bk $store] $key $file] }
     if {[catch {Run [list {*}[S3] s3 cp --only-show-errors --no-progress $store/$key $file]} e]} {
         if {[string match "*404*" $e] || [string match "*does not exist*" $e] || [string match "*Not Found*" $e]} { return 0 }
         # The worker has no s3:ListBucket, so a missing key gives 403.
@@ -331,7 +354,7 @@ proc jcode::cloud::Launch {type deadline} {
         file mkdir $dir
         if {$runner eq ""} { error "the fake cloud needs the ztcl runner: start the daemon with bin/jcode" }
         set cmd [expr {[file exists [file join $src main.tcl]]
-            ? [list $runner --allow file,channels,exec,socket,clock,event,thread,meter --exec-env HOME=$home --exec-env PATH=/usr/local/bin:/usr/bin:/bin --tclsh [file join $src main.tcl] --home $home]
+            ? [list $runner --allow file,channels,exec,socket,clock,event,thread,meter --exec-env HOME=$home --exec-env PATH=/usr/local/bin:/usr/bin:/bin --tclsh [file join $src main.tcl] --home $home --runner $runner]
             : [list [info nameofexecutable]]}]
         # The prefix of a fake instance comes from its process id, as the
         # prefix of a real one comes from its instance id.
@@ -346,7 +369,12 @@ proc jcode::cloud::Launch {type deadline} {
     }
     CheckProfile
     set ud [file join [Tmp] ud-[pid]-[incr ::jcode::cloud::seq].sh]
-    set tags "\[{Key=jcode,Value=1},{Key=jcode:deadline,Value=$deadline}\]"
+    # The tags: jcode and the deadline, then the labels of the job (Name
+    # and jcode:repo, issue, model, agent, task), so a person sees in the
+    # console what each box works on.
+    variable labels
+    set tags [dict create jcode 1 jcode:deadline $deadline]
+    if {[info exists labels]} { set tags [dict merge $tags $labels] }
     # TYPE and SUBNET are lists. The launch takes the first pair of a type
     # and a zone with capacity, in the order of the types. The market
     # spot-then-on-demand tries each pair on Spot first, then each pair
@@ -379,6 +407,46 @@ proc jcode::cloud::Launch {type deadline} {
 
 # The architecture of an instance type: a family with a g after its
 # generation (c7g, m7g, t4g, c8g, r8gd) is arm64.
+# The --tag-specifications JSON of the aws program for the tags TAGS.
+proc jcode::cloud::TagSpec {tags} {
+    set t [jcode::u::ja {*}[lmap {k v} $tags { jcode::u::jo Key [jcode::u::js $k] Value [jcode::u::js $v] }]]
+    jcode::u::ja [jcode::u::jo ResourceType [jcode::u::js instance] Tags $t] [jcode::u::jo ResourceType [jcode::u::js volume] Tags $t]
+}
+
+# A tag value: ASCII letters, digits, and a few marks, at most N chars.
+proc jcode::cloud::TagText {s {n 80}} {
+    string range [string trim [regsub -all {\s+} [regsub -all {[^A-Za-z0-9 .,:#()/+_=@-]} $s ""] " "]] 0 [expr {$n - 1}]
+}
+
+# The labels of a job of the options O in the repository DIR, for the
+# agent ID: Name, jcode:repo, jcode:issue, jcode:model, jcode:agent, and
+# jcode:task (agent or tool).
+proc jcode::cloud::Labels {id o dir} {
+    set repo ""
+    if {![catch {exec git -C $dir remote get-url origin 2>/dev/null} url]} {
+        set repo [regsub {\.git$} [file tail [string trimright $url /]] ""]
+    }
+    if {$repo eq ""} { set repo [file tail $dir] }
+    set brief [expr {[dict exists $o brief] ? [dict get $o brief] : ""}]
+    set issue [expr {[dict exists $o issue] ? [dict get $o issue] : ""}]
+    set title ""
+    if {$issue eq ""} { regexp {[Ii]ssue #(\d+)} $brief -> issue }
+    if {$issue ne ""} { regexp "#$issue\[^:\"\n\]*\[:\"\]\\s*\"?(\[^\n\"\]*)" $brief -> title }
+    set st [expr {$::jcode::agent::root ne "" ? [file tail [file dirname $::jcode::agent::root]] : ""}]
+    if {[dict exists $o name] && [dict get $o name] ne ""} {
+        set name "jcode tool [dict get $o name]"; set task tool
+    } elseif {[dict get $o command] ne ""} {
+        set name "jcode tool run"; set task tool
+    } else {
+        set cs [expr {[dict exists $o callsign] ? [dict get $o callsign] : ""}]
+        set name [string map {"  " " "} "jcode $cs $repo#$issue [TagText $title 40]"]; set task agent
+    }
+    set model [expr {[dict get $o model] ne "" ? [jcode::pr::ModelLabel [dict get $o model]] : "none"}]
+    dict create Name [TagText $name 120] jcode:repo [TagText $repo] jcode:issue [TagText [expr {$issue eq "" ? "none" : $issue}]] \
+        jcode:model [TagText $model] jcode:agent [TagText [string trim "$st $id"]] jcode:task $task \
+        {*}[expr {$task eq "agent" && [dict exists $o callsign] ? [list jcode:name [TagText [dict get $o callsign]]] : {}}]
+}
+
 proc jcode::cloud::Arch {type} {
     expr {[regexp {^[a-z]+[0-9]+g[a-z]*\.} $type] ? "aarch64" : "x86_64"}
 }
@@ -389,13 +457,20 @@ proc jcode::cloud::LaunchIn {subnet type ud tags {market spot}} {
     set mo [expr {$market eq "spot" ? [list --instance-market-options {MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}}] : {}}]
     set ami [expr {[Arch $type] eq "aarch64" ? "arm64" : "x86_64"}]
     set gb [expr {[info exists disk] && $disk ne "" ? $disk : [dict get $conf disk_gb]}]
+    Fresh
+    if {[Native]} {
+        set id [jcode::aws::run [Pr] [Rg] [dict create image resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-$ami \
+            type $type subnet $subnet profile_name jcode-worker disk $gb groups [dict get $conf security_group] market $market \
+            user_data [jcode::u::slurp $ud] tags $tags]]
+        return [jcode::u::jo Instances [jcode::u::ja [jcode::u::jo InstanceId [jcode::u::js $id]]]]
+    }
     set r [Aws ec2 run-instances --image-id resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-$ami \
             --block-device-mappings "DeviceName=/dev/xvda,Ebs={VolumeSize=$gb,VolumeType=gp3,DeleteOnTermination=true}" \
             --instance-type $type --count 1 --iam-instance-profile Name=jcode-worker \
             --subnet-id $subnet --security-group-ids [dict get $conf security_group] \
             {*}$mo --instance-initiated-shutdown-behavior terminate \
             --metadata-options HttpTokens=required,HttpPutResponseHopLimit=1,HttpEndpoint=enabled \
-            --tag-specifications "ResourceType=instance,Tags=$tags" "ResourceType=volume,Tags=$tags" --user-data file://$ud]
+            --tag-specifications [TagSpec $tags] --user-data file://$ud]
     return $r
 }
 
@@ -415,8 +490,12 @@ proc jcode::cloud::UserData {deadline {arch aarch64}} {
     string map [list @PATH@ $path @MIN@ $min @V@ $v @NAME@ $name @SHA@ $sha @B@ [dict get $conf bucket] @R@ [dict get $conf region]] {#!/bin/bash
 # jcode worker: one job, then the instance terminates.
 shutdown -h +@MIN@
-cd /root
+# /opt/jcode, not /root: the workers of a shared box run as users of
+# their own, and read the runner and the source files here.
+mkdir -p /opt/jcode && chmod 755 /opt/jcode && cd /opt/jcode
 export HOME=/root AWS_REGION=@R@
+echo "/opt/jcode/@NAME@/ztcl" > /opt/jcode/runner.txt
+echo "@PATH@/opt/jcode/@NAME@:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" > /opt/jcode/path.txt
 P=$(aws sts get-caller-identity --query UserId --output text)
 (
 set -e
@@ -427,8 +506,8 @@ tar xzf z.tgz
 for i in $(seq 120); do aws s3 cp --quiet "s3://@B@/jobs/$P/in/src.tgz" src.tgz && break; sleep 5; done
 mkdir -p src && tar xzf src.tgz -C src
 ./@NAME@/ztcl --allow file,channels,exec,socket,clock,event,thread,meter --net any \
-  --exec-env HOME=/root --exec-env PATH=@PATH@/root/@NAME@:/usr/local/bin:/usr/bin:/bin --exec-env AWS_REGION=@R@ \
-  --tclsh src/main.tcl --home /root worker --store s3://@B@ --job "$P" --dir /root/job
+  --exec-env HOME=/root --exec-env PATH=@PATH@/opt/jcode/@NAME@:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin --exec-env AWS_REGION=@R@ \
+  --tclsh /opt/jcode/src/main.tcl --home /root worker --store s3://@B@ --job "$P" --dir /opt/jcode/job
 ) > /root/worker.log 2>&1
 aws s3 cp --quiet /root/worker.log "s3://@B@/jobs/$P/out/worker.log"
 shutdown -h now
@@ -449,6 +528,22 @@ proc jcode::cloud::instances {} {
         }
         return $out
     }
+    # One call for all the jobs of a poll: the list stays for half a poll.
+    variable instCache
+    set ttl [expr {max(1000, [dict get $conf poll_ms] / 2)}]
+    if {[info exists instCache] && [clock milliseconds] - [lindex $instCache 0] < $ttl} { return [lindex $instCache 1] }
+    if {[Native]} {
+        set out {}
+        foreach i [jcode::aws::describe [Pr] [Rg] {tag:jcode 1 instance-state-name {pending running stopping shutting-down}}] {
+            set t [dict get $i tags]
+            lappend out [dict create id [dict get $i id] job [expr {[dict exists $t jcode:job] ? [dict get $t jcode:job] : ""}] \
+                type [dict get $i type] deadline [expr {[dict exists $t jcode:deadline] ? [dict get $t jcode:deadline] : 0}] \
+                state [dict get $i state] market [dict get $i market] launched [LaunchSec [dict get $i launched]] \
+                name [expr {[dict exists $t Name] ? [dict get $t Name] : ""}] model [expr {[dict exists $t jcode:model] ? [dict get $t jcode:model] : ""}]]
+        }
+        set instCache [list [clock milliseconds] $out]
+        return $out
+    }
     set r [Aws ec2 describe-instances --filters Name=tag:jcode,Values=1 \
         Name=instance-state-name,Values=pending,running,stopping,shutting-down]
     set out {}
@@ -458,10 +553,79 @@ proc jcode::cloud::instances {} {
             foreach tag [dict get $i Tags] { dict set t [dict get $tag Key] [dict get $tag Value] }
             lappend out [dict create id [dict get $i InstanceId] job [expr {[dict exists $t jcode:job] ? [dict get $t jcode:job] : ""}] \
                 type [dict get $i InstanceType] deadline [expr {[dict exists $t jcode:deadline] ? [dict get $t jcode:deadline] : 0}] \
-                state [dict get $i State Name] market [expr {[dict exists $i InstanceLifecycle] ? [dict get $i InstanceLifecycle] : "on-demand"}]]
+                state [dict get $i State Name] market [expr {[dict exists $i InstanceLifecycle] ? [dict get $i InstanceLifecycle] : "on-demand"}] \
+                launched [LaunchSec [expr {[dict exists $i LaunchTime] ? [dict get $i LaunchTime] : ""}]] \
+                name [expr {[dict exists $t Name] ? [dict get $t Name] : ""}] model [expr {[dict exists $t jcode:model] ? [dict get $t jcode:model] : ""}]]
         }
     }
+    set instCache [list [clock milliseconds] $out]
     return $out
+}
+
+# The seconds of a LaunchTime of AWS (2026-12-03T23:41:27.000Z), or 0.
+proc jcode::cloud::LaunchSec {t} {
+    if {![regexp {^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)} $t -> s]} { return 0 }
+    clock scan $s -format %Y-%m-%dT%H:%M:%S -gmt 1
+}
+
+# Forgets the list of instances: after a launch or a termination.
+proc jcode::cloud::Fresh {} { variable instCache; unset -nocomplain instCache }
+
+# --- The mirror of the out keys -----------------------------------------
+# The daemon reads the out keys of its running jobs (meta, transcript,
+# beat, end) from one `aws s3 sync` of all the jobs at each poll, not
+# with one call for each key and each job. The large files (bundles,
+# archives, saves, the worker log) stay out of the mirror: a get reads
+# them from the store.
+
+proc jcode::cloud::MirrorDir {} { file join [Tmp] mirror }
+
+# 1 when KEY comes from the mirror.
+proc jcode::cloud::Mirrored {key} {
+    if {![regexp {^jobs/[^/]+/out/} $key]} { return 0 }
+    foreach pat {*.bundle *.tgz */save/* *worker.log} { if {[string match $pat $key]} { return 0 } }
+    return 1
+}
+
+# Syncs the out keys of the running cloud jobs, at most once in half a
+# poll.
+proc jcode::cloud::Sync {} {
+    variable conf
+    variable syncAt
+    set ttl [expr {max(1000, [dict get $conf poll_ms] / 2)}]
+    if {[info exists syncAt] && [clock milliseconds] - $syncAt < $ttl} return
+    set syncAt [clock milliseconds]
+    set inc {}
+    foreach id [jcode::agent::ids] {
+        set m [jcode::agent::meta $id]
+        if {[dict get $m job] eq "" || [dict get $m state] ni {running asks}} continue
+        set p [lindex [split [dict get $m job] |] 0]
+        lappend inc --include $p/out/*
+    }
+    if {![llength $inc]} return
+    set dir [MirrorDir]
+    file mkdir $dir
+    if {[Native]} {
+        # One list of each prefix; a get only for a key with a new ETag.
+        variable etags
+        foreach {- pat} $inc {
+            set pre jobs/[string range $pat 0 end-1]
+            foreach k [jcode::aws::ls [Pr] [Rg] [Bk [Store]] $pre] {
+                lassign $k key etag
+                if {![Mirrored $key]} continue
+                if {[info exists etags($key)] && $etags($key) eq $etag} continue
+                set f [file join $dir [string range $key 5 end]]
+                file mkdir [file dirname $f]
+                if {[jcode::aws::get [Pr] [Rg] [Bk [Store]] $key $f.part]} {
+                    file rename -force $f.part $f
+                    set etags($key) $etag
+                }
+            }
+        }
+        return
+    }
+    Run [list {*}[S3] s3 sync --only-show-errors --no-progress [Store]/jobs/ $dir/ --exclude * {*}$inc \
+        --exclude *.bundle --exclude *.tgz --exclude */save/* --exclude *worker.log]
 }
 
 proc jcode::cloud::Alive {pid} {
@@ -479,6 +643,8 @@ proc jcode::cloud::terminate {id} {
         if {[regexp {^fake-(\d+)$} $id -> pid] && [Alive $pid]} { catch {exec kill $pid} }
         return
     }
+    Fresh
+    if {[Native]} { return [jcode::aws::terminate [Pr] [Rg] $id] }
     Aws ec2 terminate-instances --instance-ids $id
 }
 
@@ -540,13 +706,20 @@ proc jcode::cloud::SpotRoom {type} {
     if {[dict get $conf spot_vcpu] ne ""} {
         set quota [dict get $conf spot_vcpu]
     } elseif {![info exists quota]} {
-        if {[catch {jcode::u::parse [Aws service-quotas get-service-quota --service-code ec2 --quota-code L-34B43A08]} r]} { return "" }
-        set quota [expr {int([dict get $r Quota Value])}]
+        if {[Native]} {
+            if {[catch {jcode::aws::quota [Pr] [Rg] ec2 L-34B43A08} v]} { return "" }
+            set quota [expr {int($v)}]
+        } else {
+            if {[catch {jcode::u::parse [Aws service-quotas get-service-quota --service-code ec2 --quota-code L-34B43A08]} r]} { return "" }
+            set quota [expr {int([dict get $r Quota Value])}]
+        }
     }
     if {[catch {instances} all]} { return "" }
     set used 0
     foreach i $all { if {[dict get $i market] eq "spot"} { incr used [Vcpu [dict get $i type]] } }
-    if {$used + [Vcpu $type] > $quota} { return "the Spot quota is $quota vCPU, and jcode runs $used vCPU of Spot" }
+    # spot_reserve vCPU stay free for the gate: its state folder sets 0.
+    set free [expr {$quota - [dict get $conf spot_reserve]}]
+    if {$used + [Vcpu $type] > $free} { return "the Spot quota is $quota vCPU ([dict get $conf spot_reserve] of them kept free), and jcode runs $used vCPU of Spot" }
     return ""
 }
 
@@ -629,6 +802,108 @@ proc jcode::cloud::Saves {o} {
 
 # The folder of a cache on the instance. The fake driver keeps it below
 # the folder of the worker, so a test writes no path of this machine.
+# Unpacks the cache file F into TO once for each box: the jobs of a
+# shared box use the same folders, so the first job unpacks, and a lock
+# makes the others wait. The folder is open to each user of the box.
+proc jcode::cloud::CacheOnce {f to name} {
+    file mkdir [file dirname $to]
+    set mark [file join $to .jcode-$name]
+    set lock $to.jcode-lock
+    for {set i 0} {[catch {exec mkdir $lock 2>@1}]} {incr i} {
+        if {$i > 600} { error "the cache $name: the lock $lock stays" }
+        after 1000
+    }
+    try {
+        if {[file exists $mark]} return
+        file mkdir $to
+        exec tar xzf $f -C $to 2>@1
+        jcode::u::spit $mark ""
+        catch {exec chmod -R a+rwX $to 2>@1}
+    } finally { file delete $lock }
+}
+
+# The CPU % of the box since the last call, from /proc/stat: the time
+# that is not idle and not iowait, for each core. "" at the first call.
+proc jcode::cloud::CpuSample {} {
+    variable cpuLast
+    if {[catch {lrange [lindex [split [jcode::u::slurp /proc/stat] \n] 0] 1 8} v]} { return "" }
+    set total 0
+    foreach n $v { incr total $n }
+    set idle [expr {[lindex $v 3] + [lindex $v 4]}]
+    set pct ""
+    if {[info exists cpuLast]} {
+        lassign $cpuLast t0 i0
+        if {$total > $t0} { set pct [expr {round(100.0 * (($total - $t0) - ($idle - $i0)) / ($total - $t0))}] }
+    }
+    set cpuLast [list $total $idle]
+    return $pct
+}
+
+# Puts out/cpu.json of the box P: the average and the last CPU %.
+proc jcode::cloud::CpuPut {store p dir samples} {
+    if {![llength $samples]} return
+    set avg [expr {round([tcl::mathop::+ {*}$samples] / double([llength $samples]))}]
+    jcode::u::spit $dir/cpu.json [jcode::u::jo avg [jcode::u::jn $avg] last [jcode::u::jn [lindex $samples end]] n [jcode::u::jn [llength $samples]]]
+    catch {put $store jobs/$p/out/cpu.json $dir/cpu.json}
+}
+
+# The worker of a shared box P: starts a worker for each new id of
+# in/jobs.txt, each as a user of its own with a folder of its own, and
+# puts the CPU % of the box each 30 s. The daemon ends the box when its
+# last job ends.
+proc jcode::cloud::Pool {store p dir} {
+    variable srcDir
+    set started {}
+    set samples {}
+    set last 0
+    CpuSample
+    while 1 {
+        if {![catch {get $store jobs/$p/in/jobs.txt $dir/jobs.txt} ok] && $ok} {
+            foreach j [split [string trim [jcode::u::slurp $dir/jobs.txt]] \n] {
+                if {$j in $started || ![regexp {^[a-z][a-z0-9]{0,15}$} $j]} continue
+                lappend started $j
+                if {[catch {SubWorker $store $p $j $dir} e]} { puts stderr "jcode pool: $j: $e" }
+            }
+        }
+        if {[clock seconds] - $last >= 30} {
+            set last [clock seconds]
+            set pct [CpuSample]
+            if {$pct ne ""} { lappend samples $pct; CpuPut $store $p $dir $samples }
+        }
+        after 5000
+    }
+}
+
+# Starts the worker of the job J of the box P, in DIR/J. On an instance
+# it runs as the user jcode-J; the fake driver runs it as this user.
+proc jcode::cloud::SubWorker {store p j dir} {
+    variable srcDir
+    set jd [file join $dir $j]
+    file mkdir $jd
+    # The PATH of the jobs, from the user data of the box.
+    set path /usr/local/bin:/usr/bin:/bin
+    if {[file exists /opt/jcode/path.txt]} { set path [string trim [jcode::u::slurp /opt/jcode/path.txt]] }
+    set home [file join $dir $j-home]
+    set pre {}
+    if {![string match fake:* $store]} {
+        set u jcode-$j
+        exec useradd -M -d $home -s /bin/sh $u 2>@1
+        file mkdir $home
+        exec chown -R $u $jd $home 2>@1
+        set pre [list runuser -u $u --]
+    } else { file mkdir $home }
+    # The runner: the program of this worker (main.tcl --runner), or the
+    # ztcl of the box.
+    set run [expr {$::jcode::daemon::runner ne "" ? $::jcode::daemon::runner : [info nameofexecutable]}]
+    if {$run eq "" && [file exists /opt/jcode/runner.txt]} { set run [string trim [jcode::u::slurp /opt/jcode/runner.txt]] }
+    if {$run eq ""} { error "no ztcl runner for the workers of the box" }
+    set cmd [list {*}$pre $run --allow file,channels,exec,socket,clock,event,thread,meter --net any \
+        --exec-env HOME=$home --exec-env PATH=$path \
+        --exec-env AWS_REGION=$::jcode::provider::region \
+        --tclsh [file join $srcDir main.tcl] --home $home worker --store $store --job $p|$j --dir $jd]
+    exec {*}$cmd >& [file join $dir $j.log] &
+}
+
 proc jcode::cloud::CacheDir {store dir path} {
     if {[string match fake:* $store]} { return [file join $dir root [string trimleft $path /]] }
     return $path
@@ -654,6 +929,7 @@ proc jcode::cloud::copy {store from to} {
         file copy -force [file join $root $from] [file join $root $to]
         return
     }
+    if {[Native]} { return [jcode::aws::copy [Pr] [Rg] [Bk $store] $from $to] }
     Run [list {*}[S3] s3 cp --only-show-errors --copy-props none $store/$from $store/$to]
 }
 
@@ -702,6 +978,13 @@ proc jcode::cloud::begin {id o} {
     set tmp [file join [Tmp] job-[pid]-[incr ::jcode::cloud::seq]]
     file mkdir $tmp/src/lib
     set deadline [expr {[clock seconds] + $limit}]
+    set pack [expr {[dict exists $o pack] && [dict get $o pack] ne "" ? [dict get $o pack] : [dict get $conf pack]}]
+    if {![string is integer -strict $pack] || $pack < 1 || $pack > 32} { error "a bad pack: $pack (1 to 32 jobs on a box)" }
+    set box ""
+    if {$pack > 1} {
+        set box [FindBox $type $pack $limit]
+        if {$box ne ""} { set deadline [dict get $box deadline] }
+    }
     try {
         # The job first: a failure here starts no instance.
         # A restart carries the branch of the earlier run, with its WIP commit.
@@ -726,9 +1009,16 @@ proc jcode::cloud::begin {id o} {
             price [ztcl::json object {*}[concat {*}[lmap {k v} [expr {[dict exists $o price] ? [dict get $o price] : {}}] { list $k [jcode::u::jn $v] }]]] \
             cache [jcode::u::jl [lmap c [Caches $o] { jcode::u::jo name [jcode::u::js [dict get $c name]] dir [jcode::u::js [dict get $c dir]] }]] \
             save [jcode::u::jl [lmap c [Saves $o] { jcode::u::jo name [jcode::u::js [dict get $c name]] dir [jcode::u::js [dict get $c dir]] }]]] 0o600
-        try { set inst [Launch $type $deadline] } finally { set disk ""; set market "" }
+        if {$box ne ""} {
+            set inst [dict create id [dict get $box id] prefix [dict get $box prefix] type [dict get $box type] market [dict get $box market]]
+            set disk ""; set market ""
+        } else {
+            variable labels [Labels $id $o $dir]
+            try { set inst [Launch $type $deadline] } finally { set disk ""; set market ""; unset -nocomplain labels }
+        }
         set type [dict get $inst type]
-        set p jobs/[dict get $inst prefix]/in
+        set job [expr {$pack > 1 ? "[dict get $inst prefix]|$id" : [dict get $inst prefix]}]
+        set p [Key $job in]
         set store [Store]
         put $store $p/job.json $tmp/job.json
         put $store $p/repo.bundle $tmp/repo.bundle
@@ -740,11 +1030,111 @@ proc jcode::cloud::begin {id o} {
         putText $store $p/control.json [Control 0 0]
         # The worker waits for src.tgz, so it goes last.
         put $store $p/src.tgz $tmp/src.tgz
+        if {$pack > 1} {
+            BoxAdd $inst $id $pack $deadline
+            # The worker of a new box waits for src.tgz of the box.
+            if {$box eq ""} { put $store jobs/[dict get $inst prefix]/in/src.tgz $tmp/src.tgz }
+        }
     } finally {
         file delete -force $tmp
     }
-    dict create job [dict get $inst prefix] instance [dict get $inst id] instance_type $type \
+    dict create job $job instance [dict get $inst id] instance_type $type \
         market [expr {[dict exists $inst market] ? [dict get $inst market] : "spot"}] launched [clock seconds] deadline $deadline base $base
+}
+
+# The keys of a job: JOB is the prefix P of its instance, or P|J for the
+# job J on a shared box. DIR is in or out.
+# The end of the job of the meta M on its instance: a job alone ends its
+# instance; a job on a shared box ends it when it was the last job.
+proc jcode::cloud::Release {m} {
+    set job [dict get $m job]
+    if {[string first | $job] >= 0} {
+        if {![BoxRelease [dict get $m instance] [lindex [split $job |] 1]]} return
+    }
+    catch {terminate [dict get $m instance]}
+}
+
+# The average CPU % of the box of the meta M, from out/cpu.json of the
+# box, or "".
+proc jcode::cloud::BoxCpu {m} {
+    set p [lindex [split [dict get $m job] |] 0]
+    set f [file join [Tmp] [string map {: -} $p]-cpu.json]
+    if {[catch {get [Store] jobs/$p/out/cpu.json $f} ok] || !$ok} { return "" }
+    set c [jcode::u::parse [jcode::u::slurp $f]]
+    file delete $f
+    return [dict get $c avg]
+}
+
+proc jcode::cloud::Key {job dir} {
+    if {[string first | $job] >= 0} {
+        lassign [split $job |] p j
+        return jobs/$p/$dir/$j
+    }
+    return jobs/$job/$dir
+}
+
+# --- Shared boxes -----------------------------------------------------
+# A box runs up to `pack` jobs at once. The daemon keeps the boxes in
+# boxes.json of its state folder: for each instance, its prefix, type,
+# market, deadline, pack, and the ids of its running jobs. The box puts
+# in/jobs.txt (the ids, one on each line) of its prefix; the worker of
+# the box starts a worker for each new id, as a user of its own.
+
+proc jcode::cloud::BoxFile {} { file join [Tmp] .. boxes.json }
+
+proc jcode::cloud::Boxes {} {
+    set f [BoxFile]
+    if {![file exists $f]} { return {} }
+    jcode::u::parse [jcode::u::slurp $f]
+}
+
+proc jcode::cloud::SaveBoxes {b} {
+    jcode::u::spit [BoxFile] [ztcl::json object {*}[concat {*}[lmap {k v} $b {
+        list $k [jcode::u::jo prefix [jcode::u::js [dict get $v prefix]] type [jcode::u::js [dict get $v type]] \
+            market [jcode::u::js [dict get $v market]] deadline [jcode::u::jn [dict get $v deadline]] \
+            pack [jcode::u::jn [dict get $v pack]] jobs [jcode::u::jl [lmap j [dict get $v jobs] { jcode::u::js $j }]] \
+            all [jcode::u::jl [lmap j [dict get $v all] { jcode::u::js $j }]]]
+    }]]] 0o600
+}
+
+# A box with a free place for a job of a type of TYPES that needs LIMIT
+# seconds, or "".
+proc jcode::cloud::FindBox {types pack limit} {
+    set live [lmap i [instances] { dict get $i id }]
+    dict for {id b} [Boxes] {
+        if {$id ni $live} continue
+        if {[dict get $b type] ni $types || [dict get $b pack] != $pack} continue
+        if {[llength [dict get $b jobs]] >= $pack} continue
+        # A job on a box ends at the deadline of the box: it needs half
+        # of its own time limit there at least.
+        if {[dict get $b deadline] - [clock seconds] < $limit / 2} continue
+        return [dict replace $b id $id]
+    }
+    return ""
+}
+
+# Adds the job ID to the box INST, and puts the list of the box.
+proc jcode::cloud::BoxAdd {inst id pack deadline} {
+    set b [Boxes]
+    set i [dict get $inst id]
+    if {![dict exists $b $i]} {
+        dict set b $i [dict create prefix [dict get $inst prefix] type [dict get $inst type] \
+            market [expr {[dict exists $inst market] ? [dict get $inst market] : "spot"}] deadline $deadline pack $pack jobs {} all {}]
+    }
+    dict with b $i { lappend jobs $id; lappend all $id }
+    SaveBoxes $b
+    putText [Store] jobs/[dict get $inst prefix]/in/jobs.txt [join [dict get $b $i all] \n]
+}
+
+# Removes the job ID from its box. Gives 1 when the box has no job left.
+proc jcode::cloud::BoxRelease {inst id} {
+    set b [Boxes]
+    if {![dict exists $b $inst]} { return 1 }
+    dict with b $inst { set jobs [lsearch -all -inline -not -exact $jobs $id] }
+    set empty [expr {[llength [dict get $b $inst jobs]] == 0}]
+    if {$empty} { dict unset b $inst }
+    SaveBoxes $b
+    return $empty
 }
 
 proc jcode::cloud::Control {stop interrupts} {
@@ -780,8 +1170,9 @@ proc jcode::cloud::Poll {id} {
 # One poll: the transcript and the meta of the worker, and the end.
 # Gives 0 at the end of the job.
 proc jcode::cloud::Mirror {id} {
+    if {![string match fake:* [Store]]} { Sync }
     set m [jcode::agent::meta $id]
-    set p jobs/[dict get $m job]/out
+    set p [Key [dict get $m job] out]
     set store [Store]
     set adir [jcode::agent::Dir $id]
     set tag [string map {: -} [dict get $m job]]
@@ -855,11 +1246,11 @@ proc jcode::cloud::Finish {id} {
     if {[info exists Finished([dict get $m job])]} return
     set Finished([dict get $m job]) 1
     set t [file join [Tmp] [string map {: -} [dict get $m job]]-int]
-    set interrupted [get [Store] jobs/[dict get $m job]/out/interrupted $t]
+    set interrupted [get [Store] [Key [dict get $m job] out]/interrupted $t]
     file delete $t
     set b [file join [Tmp] [string map {: -} [dict get $m job]].bundle]
     set note ""
-    if {[get [Store] jobs/[dict get $m job]/out/result.bundle $b]} {
+    if {[get [Store] [Key [dict get $m job] out]/result.bundle $b]} {
         if {[catch {exec git -C [dict get $m dir] fetch --quiet $b +HEAD:refs/heads/jcode/$id 2>@1} e]} {
             set note "the result bundle did not fetch: [jcode::u::line $e 200]"
         } else {
@@ -870,19 +1261,21 @@ proc jcode::cloud::Finish {id} {
         set note "the agent made no change"
     }
     foreach name [dict get $m saves] {
-        if {[catch {copy [Store] jobs/[dict get $m job]/out/save/$name cache/$name} e]} {
+        if {[catch {copy [Store] [Key [dict get $m job] out]/save/$name cache/$name} e]} {
             append note "; the cache $name was not saved: [jcode::u::line $e 160]"
         } else {
             append note "; saved the cache $name"
         }
     }
     set t [file join [Tmp] [string map {: -} [dict get $m job]]-timing.json]
-    if {[get [Store] jobs/[dict get $m job]/out/timing.json $t]} {
+    if {[get [Store] [Key [dict get $m job] out]/timing.json $t]} {
         set tm [jcode::u::parse [jcode::u::slurp $t]]
         file delete $t
         append note "; the agent started [expr {[dict get $tm ready] - [dict get $m launched]}] s after the launch (the worker [dict get $tm setup_s] s, the caches [dict get $tm cache_s] s)"
     }
-    catch {terminate [dict get $m instance]}
+    set cpu [BoxCpu $m]
+    if {$cpu ne ""} { append note "; the box averaged $cpu% CPU" }
+    Release $m
     set secs [expr {[clock seconds] - [dict get $m launched]}]
     if {$interrupted && [string match "*on the branch*" $note]} {
         set start [string trim [exec git -C [dict get $m dir] rev-parse refs/heads/jcode/$id]]
@@ -898,12 +1291,12 @@ proc jcode::cloud::message {id text from} {
     set m [jcode::agent::meta $id]
     set f [file join [jcode::agent::Dir $id] inbox.jsonl]
     jcode::u::appendLine $f [jcode::u::jo text [jcode::u::js $text] from [jcode::u::js $from]]
-    put [Store] jobs/[dict get $m job]/in/inbox.jsonl $f
+    put [Store] [Key [dict get $m job] in]/inbox.jsonl $f
 }
 
 proc jcode::cloud::control {id stop interrupts} {
     set m [jcode::agent::meta $id]
-    putText [Store] jobs/[dict get $m job]/in/control.json [Control $stop $interrupts]
+    putText [Store] [Key [dict get $m job] in]/control.json [Control $stop $interrupts]
 }
 
 # --- The worker on the instance ------------------------------------
@@ -919,11 +1312,15 @@ proc jcode::cloud::worker {store job dir} {
         set job [expr {[string match fake:* $store] ? "FAKEROLE:fake-[pid]" : [string trim [exec aws sts get-caller-identity --query UserId --output text]]}]
     }
     file mkdir $dir
-    set p jobs/$job/in
+    set p [Key $job in]
     # The daemon puts the job after the start of the instance.
     for {set i 0} {![get $store $p/src.tgz $dir/src.tgz]} {incr i} {
         if {$i > 300} { error "no job below jobs/$job after 10 min" }
         after 2000
+    }
+    # A shared box: the worker of the box starts a worker for each job.
+    if {[string first | $job] < 0 && [get $store jobs/$job/in/jobs.txt $dir/jobs.txt]} {
+        return [Pool $store $job $dir]
     }
     get $store $p/job.json $dir/job.json
     get $store $p/repo.bundle $dir/repo.bundle
@@ -934,8 +1331,7 @@ proc jcode::cloud::worker {store job dir} {
         set f [file join $dir [dict get $c name]]
         if {![get $store $p/cache/[dict get $c name] $f]} { error "no cache [dict get $c name] in the job" }
         set to [CacheDir $store $dir [dict get $c dir]]
-        file mkdir $to
-        exec tar xzf $f -C $to 2>@1
+        CacheOnce $f $to [dict get $c name]
         file delete $f
     }
     set cacheS [expr {([clock milliseconds] - $t1) / 1000.0}]
@@ -963,7 +1359,7 @@ proc jcode::cloud::worker {store job dir} {
     # limit of the command (exec_timeout) and of the instance stay.
     set setupS [expr {([clock milliseconds] - $::jcode::cloud::workerStart) / 1000.0}]
     jcode::u::spit $dir/timing.json [jcode::u::jo setup_s [jcode::u::jn [format %.1f $setupS]] cache_s [jcode::u::jn [format %.1f $cacheS]] ready [jcode::u::jn [clock seconds]]]
-    put $store jobs/$job/out/timing.json $dir/timing.json
+    put $store [Key $job out]/timing.json $dir/timing.json
     variable W [dict create store $store job $job dir $dir id $id inbox 0 interrupts 0 stopped 0 interrupted 0 sent "" last running since [clock seconds] j $j beat 0]
     after 0 jcode::cloud::WorkTick
     vwait ::jcode::cloud::workDone
@@ -992,12 +1388,13 @@ proc jcode::cloud::SpotNotice {} {
 proc jcode::cloud::WorkTick {} {
     variable W
     set store [dict get $W store]
-    set p jobs/[dict get $W job]
+    set pin [Key [dict get $W job] in]
+    set pout [Key [dict get $W job] out]
     set id [dict get $W id]
     set adir [jcode::agent::Dir $id]
     set dir [dict get $W dir]
     if {[catch {
-        if {[get $store $p/in/inbox.jsonl $dir/inbox.jsonl]} {
+        if {[get $store $pin/inbox.jsonl $dir/inbox.jsonl]} {
             set lines [lmap l [split [jcode::u::slurp $dir/inbox.jsonl] \n] { if {$l eq ""} continue; set l }]
             foreach l [lrange $lines [dict get $W inbox] end] {
                 set msg [jcode::u::parse $l]
@@ -1005,7 +1402,7 @@ proc jcode::cloud::WorkTick {} {
             }
             dict set W inbox [llength $lines]
         }
-        if {[get $store $p/in/control.json $dir/control.json]} {
+        if {[get $store $pin/control.json $dir/control.json]} {
             set c [jcode::u::parse [jcode::u::slurp $dir/control.json]]
             if {[dict get $c stop] && ![dict get $W stopped]} {
                 dict set W stopped 1
@@ -1021,19 +1418,19 @@ proc jcode::cloud::WorkTick {} {
         if {![dict get $W stopped] && [SpotNotice]} {
             dict set W stopped 1
             dict set W interrupted 1
-            putText $store $p/out/interrupted [clock seconds]
+            putText $store $pout/interrupted [clock seconds]
             jcode::agent::stop $id
         }
         if {[clock seconds] - [dict get $W beat] >= 30} {
             jcode::u::spit $dir/beat [clock seconds]
-            put $store $p/out/beat $dir/beat
+            put $store $pout/beat $dir/beat
             dict set W beat [clock seconds]
         }
         set m [jcode::agent::meta $id]
         set sig [list [dict get $m seq] [dict get $m state] [dict get $m tokens]]
         if {$sig ne [dict get $W sent]} {
-            put $store $p/out/transcript.jsonl [file join $adir transcript.jsonl]
-            put $store $p/out/meta.json [file join $adir meta.json]
+            put $store $pout/transcript.jsonl [file join $adir transcript.jsonl]
+            put $store $pout/meta.json [file join $adir meta.json]
             dict set W sent $sig
         }
     } e]} { puts stderr "jcode worker: $e" }
@@ -1070,7 +1467,7 @@ proc jcode::cloud::WipText {id title} {
 proc jcode::cloud::Result {} {
     variable W
     set store [dict get $W store]
-    set p jobs/[dict get $W job]/out
+    set p [Key [dict get $W job] out]
     set id [dict get $W id]
     set dir [dict get $W dir]
     set work [file join $dir work]

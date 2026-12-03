@@ -64,6 +64,9 @@ proc jcode::pr::Body {meta cost issue {note ""}} {
     set inst [expr {[dict exists $meta instance_usd] && [dict get $meta instance_usd] ne "" ? [dict get $meta instance_usd] : "0"}]
     set lines [list $report "" "## Cost" "" "| Minutes | Instance USD | Model USD | Tokens |" "|---:|---:|---:|---:|"]
     lappend lines "| $min | [format %.4f $inst] | [format %.4f [dict get $cost usd]] | [dict get $meta tokens] |"
+    if {[dict exists $meta callsign] && [dict get $meta callsign] ne ""} {
+        lappend lines "" "Agent: [dict get $meta callsign], [ModelLabel [dict get $meta model]]"
+    }
     if {$note ne ""} { lappend lines "" $note }
     lappend lines "" "Fixes #$issue"
     join $lines \n

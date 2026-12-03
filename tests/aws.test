@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: MIT
+#
+# The tests of the direct AWS calls (lib/awsapi.tcl): the readers of the
+# XML answers on recorded answers (tests/data/aws/, with the ids of the
+# account and the bucket replaced), the reader of an HTTP reply, the
+# S3 signature of the published GET Object example of AWS, and the
+# parameters of RunInstances. They run offline.
+
+set ::have(sigv4) $jcode::sigv4::ok
+set awsData [file join [file dirname [info script]] data aws]
+
+test aws-1 {DescribeInstances: id, type, state, market, and the tags of each instance} -body {
+    set l [jcode::aws::InstancesXml [jcode::u::slurp [file join $awsData describe-instances.xml]]]
+    set i [lindex $l 0]
+    list [llength $l] [dict get $i id] [dict get $i type] [dict get $i state] [dict get $i market] [dict get $i tags]
+} -result {9 i-0cd48ad2986a15e8b c7g.large running spot {jcode 1 jcode:deadline 1796347561}}
+
+test aws-2 {DescribeInstances: each instance has its own type and tags} -body {
+    set l [jcode::aws::InstancesXml [jcode::u::slurp [file join $awsData describe-instances.xml]]]
+    list [lsort -unique [lmap i $l { dict get $i type }]] [lsort -unique [lmap i $l { dict exists $i tags jcode:deadline }]]
+} -result {{c7g.large c7g.xlarge} 1}
+
+test aws-3 {ListObjectsV2: key, ETag with no quotes, and size} -body {
+    set l [jcode::aws::ListXml [jcode::u::slurp [file join $awsData list-objects.xml]]]
+    list [llength $l] [lindex $l 0]
+} -result {4 {jobs/ROLEID:i-00762a190ddc17504/out/beat 6ecb0db41c090f79e5505f10b39ced1a 10}}
+
+test aws-4 {an HTTP reply: the status, the lowercase headers, and a chunked body} -body {
+    set r [jcode::aws::Parse "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n" h]
+    list [dict get $r status] [dict get $r head content-type] [dict get $r body]
+} -result {200 text/xml abcde}
+
+test aws-5 {an error answer gives the code and the message, short} -body {
+    jcode::aws::Why [dict create status 403 body {<?xml version="1.0"?><Error><Code>AccessDenied</Code><Message>Access &amp; denied</Message></Error>}]
+} -result {HTTP 403 AccessDenied: Access & denied}
+
+test aws-6 {S3 signature: the GET Object example of the S3 documentation} -constraints sigv4 -body {
+    set c {id AKIAIOSFODNN7EXAMPLE secret wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY}
+    set e3 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+    dict get [jcode::sigv4::sign GET examplebucket.s3.amazonaws.com /test.txt {} \
+        [dict create Range bytes=0-9 x-amz-content-sha256 $e3] "" us-east-1 s3 $c 20130524T000000Z $e3] sig
+} -result f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41
+
+test aws-7 {RunInstances: the Spot options, the tags of the instance and the volume, and the user data} -body {
+    set got {}
+    proc jcode::aws::Ec2 {profile region action params} {
+        set ::got [list $action $params]
+        return {<RunInstancesResponse><instancesSet><item><instanceId>i-0123</instanceId></item></instancesSet></RunInstancesResponse>}
+    }
+    set id [jcode::aws::run p us-east-1 [dict create image ami-1 type t4g.small subnet subnet-1 profile_name jcode-worker \
+        disk 20 groups {sg-1 sg-2} market spot user_data "#!/bin/sh\n" tags {jcode 1 jcode:deadline 99}]]
+    set p [lindex $got 1]
+    set d {}
+    foreach kv $p { dict set d {*}$kv }
+    list $id [lindex $got 0] [dict get $d InstanceMarketOptions.MarketType] [dict get $d SecurityGroupId.2] \
+        [dict get $d TagSpecification.2.ResourceType] [dict get $d TagSpecification.2.Tag.2.Key] [dict get $d TagSpecification.2.Tag.2.Value] \
+        [binary decode base64 [dict get $d UserData]]
+} -cleanup {
+    rename jcode::aws::Ec2 {}
+    source [file join $::srcRoot lib awsapi.tcl]
+} -result {i-0123 RunInstances spot sg-2 volume jcode:deadline 99 {#!/bin/sh
+}}
+
+test aws-8 {JCODE_AWS=cli turns the direct calls off} -body {
+    set ::env(JCODE_AWS) cli
+    coroutine awsco8 jcode::aws::on
+} -cleanup { unset ::env(JCODE_AWS) } -result 0

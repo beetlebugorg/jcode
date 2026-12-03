@@ -51,6 +51,7 @@ The ids of the account, the bucket, the subnet, and the group go only in the con
 | `queue_ms` | 60000 | While a job waits in the queue, the daemon tries it again after this many ms, and after the end of each instance. |
 | `prices_on_demand` | `c7a.8xlarge 1.642` and the defaults of `prices` | USD for each hour of an on-demand instance. The daily limit uses this price for a job that can run on demand. |
 | `spot_vcpu` | the Service Quota | The Spot vCPU quota. With no value, jcode reads the quota L-34B43A08 once. Before a Spot launch, jcode adds the vCPU of its running Spot instances: a launch past the quota is not tried. Other Spot instances of the account also count against the quota: then set `spot_vcpu` below it. |
+| `spot_reserve` | 4 | The vCPU of the Spot quota that the jobs of this state folder leave free, for example for the gate. The state folder of the gate sets 0. |
 
 An instance type with a `g` after its generation (`c7g`, `t4g`) is arm64; another is x86_64, and gets the x86_64 image and the x86_64 file of ztcl. Then `ztcl_sha256` is a dict: `aarch64 SHA x86_64 SHA`.
 
@@ -108,3 +109,30 @@ The role `jcode-caller` (trust: the IAM user of this machine) has this policy. j
 ```
 
 `ssm:GetParameter` reads only the public parameter of the AMI id of Amazon Linux 2023; the instances have no SSM agent access.
+
+## The load of the daemon on the host
+
+The daemon polls its cloud jobs each `poll_ms` (30 s). One poll makes these calls for all the jobs of the state folder:
+
+- one list of the out keys of each running job, and a get only for a key with a new ETag (the meta, the transcript, the heartbeat, and the end). The keys go to `cloud-tmp/mirror/` of the state folder.
+- one DescribeInstances. The list stays for half a poll.
+
+A queued job gets no poll. The large files (bundles, archives, saves, the worker log) do not go to the mirror: the daemon gets them at the end of the job.
+
+The daemon makes the calls of S3, EC2, and Service Quotas as direct HTTPS requests with SigV4 (`lib/awsapi.tcl`), with no start of the aws program. This needs a ztcl with `ztcl::crypto` and `ztcl::tls`. The daemon runs `aws configure export-credentials` once for the profile, and again 5 min before the credentials expire. The credentials stay in memory. With `JCODE_AWS=cli` in the environment, or with a ztcl that has no `ztcl::crypto`, the daemon starts the aws program as before.
+
+## The labels of a box
+
+At the launch, jcode sets these tags on the instance and its volume, so the console shows what each box does:
+
+| Tag | Value |
+|---|---|
+| `Name` | `jcode CALLSIGN REPO#ISSUE TITLE` for an agent, `jcode tool NAME` for `cloud run --name NAME` |
+| `jcode:repo` | the name of the repository of the job |
+| `jcode:issue` | `--issue N` of `jcode start`, else the first "issue #N" of the brief, else `none` |
+| `jcode:model` | the short model name, such as `ergo-1.0` |
+| `jcode:agent` | the state folder and the id of the agent, such as `wz a3` |
+| `jcode:task` | `agent` or `tool` |
+| `jcode:name` | the callsign of the agent |
+
+Each cloud agent gets a callsign: a bird name from a fixed list, free among the live agents of the state folder. The agent keeps it across a restart. `jcode list`, the line of a question, and the cost section of `jcode pr` show it. The tags hold only ASCII text, and no secret or account data.

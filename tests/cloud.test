@@ -35,7 +35,7 @@ test cloud-2 {run-instances: the profile of the role, the subnet and group, IMDS
     foreach f [glob $d/args.*] { append args [jcode::u::slurp $f] }
     set ud [jcode::u::slurp $d/ud.sh]
     list $r [lmap w {--profile jcode-caller --subnet-id subnet-1 --security-group-ids sg-1 HttpTokens=required,HttpPutResponseHopLimit=1,HttpEndpoint=enabled
-        terminate t4g.micro Key=jcode,Value=1} { expr {[string first $w $args] >= 0} }] \
+        terminate t4g.micro {"Key":"jcode","Value":"1"}} { expr {[string first $w $args] >= 0} }] \
         [regexp {shutdown -h \+(9|10)\n} $ud] [string match "*sha256sum -c*" $ud] \
         [regexp -nocase {secret|session_token|AKIA|ASIA|aws_access} $ud] [string match {*get-caller-identity*} $ud]
 } -result {{id i-0abc prefix AROAX:i-0abc type t4g.micro market spot} {1 1 1 1 1 1 1 1 1 1} 1 1 0 1}
@@ -204,3 +204,31 @@ test cloud-queue {a job past max_instances waits in the queue and starts when an
     list $sb [string match "$a done cloud*" $w1] [string match "$b done cloud*" $w2] [dict get $ma restarts] \
         [string match "*WIP: Make hello.sh*" $log] [llength [split $log \n]]
 } -result {queued 1 1 1 1 1}
+
+# The shared box is not done: the test runs with JCODE_PACK=1.
+set ::have(pack) [info exists ::env(JCODE_PACK)]
+test cloud-pack {three jobs share one box: one instance, a worker for each job, a result for each job, and the CPU % of the box} -constraints {coroutine pack} -body {
+    set st [tmpdir cpst]
+    set store [tmpdir cpstore]
+    jcode::u::spit $st/config.json [jcode::u::jo isolation [jcode::u::js none] cloud [jcode::u::jo driver [jcode::u::js fake] \
+        store [jcode::u::js $store] poll_ms [jcode::u::jn 300] queue_ms [jcode::u::jn 1000] max_instances [jcode::u::jn 1]]]
+    set pid [exec $::ztcl --allow file,channels,exec,socket,clock,event,thread,meter \
+        --exec-env PATH=/usr/bin:/bin --exec-env HOME=$::tmpRoot --tclsh [file join $::srcRoot main.tcl] \
+        --home $::tmpRoot --runner $::ztcl serve --state $st --port 0 >& $st.log &]
+    waitFor [list file exists [file join $st port]] 20000
+    after 200
+    set f [file join [tmpdir cpfake] f.json]
+    jcode::u::spit $f {[{"text":"a","tools":[{"name":"run","input":{"command":"sleep 35"}}]},
+     {"text":"done","tools":[{"name":"finish","input":{"report":"ok"}}]}]}
+    set c [list --state $st --dir $::cw --model fake:$f --brief $::cbrief --isolation cloud --run all --pack 3]
+    set ids {}
+    foreach i {1 2 3} { lappend ids [jcode::cli::run [jcode::cli::parse [list start {*}$c] ""]] }
+    set ws [lmap id $ids { jcode::cli::run [jcode::cli::parse [list wait $id --timeout 90 --state $st] ""] }]
+    after 1500
+    set boxes [glob -nocomplain $store/instances/*.json]
+    set inst [lsort -unique [lmap id $ids { dict get [jcode::u::parse [jcode::u::slurp $st/agents/$id/meta.json]] instance }]]
+    set notes [lmap id $ids { jcode::u::slurp $st/agents/$id/transcript.jsonl }]
+    if {[catch {exec kill $pid}]} { return [list daemon-died $ws [string range [jcode::u::slurp $st.log] end-1500 end]] }
+    list [llength $ids] [lmap w $ws { string match "a* done cloud*" $w }] [llength $inst] \
+        [llength [lsearch -all $notes "*the box averaged *% CPU*"]]
+} -result {3 {1 1 1} 1 3}

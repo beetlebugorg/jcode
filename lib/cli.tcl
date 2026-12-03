@@ -22,7 +22,7 @@ proc jcode::cli::usage {} {
   %P start --dir D --model M --brief FILE [--isolation none|process|vm|cloud] [--net]
         [--run off|all|WORD,WORD] [--max-turns N] [--max-tokens N] [--max-out N]
         [--idle-timeout S] [--exec-timeout S] [--mem SIZE] [--write PATH]... [--env K=V]...
-        [--check NAME=COMMAND]... [--clone URL|PATH --branch NAME [--seed-cache DIR]] [--instance-type T] [--save-cache NAME=DIR]... [--max-usd N] [--yes-on-demand] [--market spot|on-demand|spot-then-on-demand]
+        [--check NAME=COMMAND]... [--clone URL|PATH --branch NAME [--seed-cache DIR]] [--instance-type T] [--save-cache NAME=DIR]... [--max-usd N] [--pack N] [--yes-on-demand] [--market spot|on-demand|spot-then-on-demand]
   %P list                               the agents, one line each
   %P send ID TEXT...                    a message to the agent (TEXT - reads stdin)
   %P read ID [--since N] [--full] [--json]  the new transcript entries
@@ -35,7 +35,7 @@ proc jcode::cli::usage {} {
   %P stop ID                            stop the agent
 States: queued (waits for Spot room), running, asks, done, stalled, failed (send goes on), capped, stopped.
   %P pr ID --issue N [--dry-run] [--note TEXT]pushes the commits of ID as jcode/N-SLUG and opens a pull request
-  %P cloud run --dir D --command CMD --out DIR [--script F] [--result PATH] [--market M [--yes-on-demand]]
+  %P cloud run --dir D --command CMD --out DIR [--script F] [--result PATH] [--name NAME] [--market M [--yes-on-demand]]
         [--instance-type T] [--limit S] [--disk GB] [--env K=V]... [--save-cache NAME=DIR]...
                                        one command on one instance, with no model
   %P cloud ls | reap                   the instances of the level cloud; reap ends each one past its deadline
@@ -55,7 +55,7 @@ proc jcode::cli::parse {argv home} {
     set flags {--port 1 --bind 1 --dir 1 --model 1 --brief 1 --isolation 1 --net 0 --run 1
         --max-turns 1 --max-tokens 1 --max-out 1 --since 1 --full 0 --json 0 --timeout 1 --state 1 --home 1
         --idle-timeout 1 --exec-timeout 1 --mem 1 --write 1 --env 1 --check 1 --clone 1 --branch 1 --seed-cache 1
-        --instance-type 1 --save-cache 1 --issue 1 --dry-run 0 --command 1 --script 1 --result 1 --limit 1 --disk 1 --out 1 --max-usd 1 --market 1 --yes-on-demand 0 --note 1}
+        --instance-type 1 --save-cache 1 --issue 1 --dry-run 0 --command 1 --script 1 --result 1 --limit 1 --disk 1 --out 1 --max-usd 1 --market 1 --yes-on-demand 0 --note 1 --pack 1 --name 1}
     # The flags that can come more than once: a list.
     set many {--write --env --check --save-cache}
     set rest {}
@@ -184,6 +184,7 @@ proc jcode::cli::Short {m {usd ""}} {
     set s "[dict get $m id] [dict get $m state] [dict get $m level] turns [dict get $m turns]/[dict get $m max_turns] tokens [dict get $m tokens] ([Tok $m])"
     if {$usd ne ""} { append s " \$$usd" }
     append s " [dict get $m model] [dict get $m dir]"
+    if {[dict exists $m callsign] && [dict get $m callsign] ne ""} { append s " \[[dict get $m callsign]\]" }
     if {[dict get $m question] ne ""} {
         append s " | asks: [Cut [dict get $m question] 200]"
     } elseif {[dict get $m reason] ne ""} {
@@ -252,7 +253,7 @@ proc jcode::cli::run {plan {stdin ""}} {
                     lappend body $key [ztcl::json object {*}[concat {*}[lmap {a b} $d { list $a [jcode::u::js $b] }]]]
                 }
             }
-            foreach {k key} {isolation level run run max-turns max_turns max-tokens max_tokens max-out max_out instance-type instance_type max-usd max_usd market market} {
+            foreach {k key} {isolation level run run max-turns max_turns max-tokens max_tokens max-out max_out instance-type instance_type max-usd max_usd market market pack pack issue issue} {
                 if {[dict exists $plan $k]} {
                     set v [dict get $plan $k]
                     if {$k eq "run" && $v ni {off all}} { set v [join [split $v ,] " "] }
@@ -270,7 +271,8 @@ proc jcode::cli::run {plan {stdin ""}} {
                 lappend out [Short $m [expr {[dict get $c priced] ? [format %.2f [dict get $c usd]] : ""}]]
                 # A question waits for an answer: it gets its own line.
                 if {[dict get $m state] eq "asks"} {
-                    lappend out "  ASKS [dict get $m id]: [jcode::u::line [dict get $m question] 300]  (answer: jcode send [dict get $m id] TEXT)"
+                    set cs [expr {[dict exists $m callsign] && [dict get $m callsign] ne "" ? " ([dict get $m callsign])" : ""}]
+                    lappend out "  ASKS [dict get $m id]$cs: [jcode::u::line [dict get $m question] 300]  (answer: jcode send [dict get $m id] TEXT)"
                 }
             }
             return [join $out \n]
@@ -300,7 +302,11 @@ proc jcode::cli::run {plan {stdin ""}} {
                     if {![llength $rows]} { return "no instance" }
                     return [join [lmap i $rows {
                         set left [expr {[dict get $i deadline] - [clock seconds]}]
-                        format "%s %s %s %s deadline in %d min" [dict get $i id] [dict get $i type] [dict get $i state] [dict get $i job] [expr {$left / 60}]
+                        set age [expr {[dict exists $i launched] && [dict get $i launched] > 0 ? ([clock seconds] - [dict get $i launched]) / 60 : 0}]
+                        set name [expr {[dict exists $i name] && [dict get $i name] ne "" ? [dict get $i name] : [dict get $i job]}]
+                        format "%s %s %s %s | %s | age %d min | deadline in %d min | %s USD" [dict get $i id] [dict get $i type] [dict get $i state] \
+                            $name [expr {[dict exists $i model] && [dict get $i model] ne "" ? [dict get $i model] : "-"}] $age [expr {$left / 60}] \
+                            [expr {[dict exists $i usd] ? [dict get $i usd] : "-"}]
                     }] \n]
                 }
                 reap {
@@ -313,7 +319,7 @@ proc jcode::cli::run {plan {stdin ""}} {
                     if {![dict exists $c cloud]} { error "no `cloud` in [file join $st config.json]" }
                     jcode::cloud::configure [dict get $c cloud] $::jcode::daemon::src $::jcode::daemon::runner [dict get $plan home]
                     set o [dict create dir [file normalize [dict get $plan dir]] command [dict get $plan command]]
-                    foreach {k key} {script script result result instance-type instance_type limit limit_s disk disk_gb market market} {
+                    foreach {k key} {script script result result instance-type instance_type limit limit_s disk disk_gb market market name name} {
                         if {[dict exists $plan $k]} { dict set o $key [dict get $plan $k] }
                     }
                     if {[dict exists $o script]} { dict set o script [file normalize [dict get $o script]] }

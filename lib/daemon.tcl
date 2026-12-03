@@ -90,7 +90,11 @@ proc jcode::daemon::Cloud {ch m verb} {
     if {$m eq "GET" && $verb eq ""} {
         set rows [lmap i [jcode::cloud::instances] {
             jcode::u::jo id [jcode::u::js [dict get $i id]] job [jcode::u::js [dict get $i job]] type [jcode::u::js [dict get $i type]] \
-                state [jcode::u::js [dict get $i state]] deadline [jcode::u::jn [dict get $i deadline]]
+                state [jcode::u::js [dict get $i state]] deadline [jcode::u::jn [dict get $i deadline]] \
+                name [jcode::u::js [expr {[dict exists $i name] ? [dict get $i name] : ""}]] \
+                model [jcode::u::js [expr {[dict exists $i model] ? [dict get $i model] : ""}]] \
+                launched [jcode::u::jn [expr {[dict exists $i launched] ? [dict get $i launched] : 0}]] \
+                usd [jcode::u::jn [expr {[dict exists $i launched] && [dict get $i launched] > 0 ? [format %.4f [jcode::cloud::Usd [dict get $i type] [expr {[clock seconds] - [dict get $i launched]}] [expr {[dict exists $i market] ? [dict get $i market] : "spot"}]]] : 0}]]
         }]
         return [Json $ch 200 [jcode::u::jo instances [jcode::u::jl $rows]]]
     }
@@ -209,7 +213,7 @@ proc jcode::daemon::Api {req} {
         }
         if {$m eq "POST"} {
             set o [dict filter $body script {k v} { expr {$k in {model dir brief level net run max_turns max_tokens max_out
-                idle_timeout exec_timeout mem write env checks base instance_type save max_usd market yes_on_demand}} }]
+                idle_timeout exec_timeout mem write env checks base instance_type save max_usd market yes_on_demand pack issue}} }]
             # The price of the model, for a cap in USD (max_usd).
             if {[dict exists $o model] && [dict exists $config prices [dict get $o model]]} {
                 dict set o price [dict get $config prices [dict get $o model]]
