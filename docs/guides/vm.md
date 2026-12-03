@@ -27,9 +27,9 @@ name ztcl-guest counter 1 status current
 ## 2. Start the agent
 
 ```sh
-bin/run start --dir vm-demo --model us.amazon.ergo-1.0 --brief brief-vm.md \
+jcode start --dir vm-demo --model us.amazon.ergo-1.0 --brief brief-vm.md \
     --isolation vm --run all --mem 256M --env GREETING=hi --check 'test=sh test.sh'
-bin/run wait a1 --timeout 600
+jcode wait a1 --timeout 600
 ```
 
 ```
@@ -40,7 +40,7 @@ a1 done vm turns 6/40 tokens 16740 (in2774 out3089 cr7099 cw3778) us.amazon.ergo
 The brief asked for a script, a test, and the output of two commands in the guest:
 
 ```sh
-bin/run read a1
+jcode read a1
 ```
 
 ```

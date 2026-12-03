@@ -1,8 +1,8 @@
 # Security
 
-Report a security problem in private, with [a new security advisory](https://github.com/beetlebugorg/roost/security/advisories/new). Do not use a Discussion or an issue for it. A problem of ztcl itself (an isolation level, a capability, a limit) goes to [the advisories of ztcl](https://github.com/beetlebugorg/ztcl/security/advisories/new).
+Report a security problem in private, with [a new security advisory](https://github.com/beetlebugorg/jcode/security/advisories/new). Do not use a Discussion or an issue for it. A problem of ztcl itself (an isolation level, a capability, a limit) goes to [the advisories of ztcl](https://github.com/beetlebugorg/ztcl/security/advisories/new).
 
-## What roost can reach
+## What jcode can reach
 
 An agent reads and writes the files of its work folder. With `--run`, it runs commands at its [isolation level](reference/isolation.md). The daemon calls AWS Bedrock with the AWS credentials of the user. It listens on 127.0.0.1 only.
 
@@ -27,5 +27,5 @@ An agent reads and writes the files of its work folder. With `--run`, it runs co
 
 ## Known gaps
 
-- The check of a path and the open of the file are two steps. A program of the agent that changes a folder into a link between the two steps can move the open outside the folder ([#5](https://github.com/beetlebugorg/roost/issues/5)).
-- The `search` tool runs a regular expression of the model in the event loop of the daemon ([#3](https://github.com/beetlebugorg/roost/issues/3)).
+- The check of a path and the open of the file are two steps. A program of the agent that changes a folder into a link between the two steps can move the open outside the folder ([#5](https://github.com/beetlebugorg/jcode/issues/5)).
+- The `search` tool runs a regular expression of the model in the event loop of the daemon ([#3](https://github.com/beetlebugorg/jcode/issues/3)).

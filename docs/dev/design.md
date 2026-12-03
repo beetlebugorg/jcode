@@ -52,7 +52,7 @@ A restart marks each running agent `waiting`. The next `send` starts a new loop 
 
 Measured with ztcl 1.0.0-beta.7 (Debug, x86-64 Linux) and ztk 1.0.0-beta.8 on 2026-12-03.
 
-- A script has no environment (`env` is empty), and a program of `exec` gets only the variables of `--exec-env`. `bin/run` gives `HOME`, `PATH`, and the AWS variables.
+- A script has no environment (`env` is empty), and a program of `exec` gets only the variables of `--exec-env`. `bin/jcode` gives `HOME`, `PATH`, and the AWS variables.
 - ztcl 1.0.0-beta.7 has no HTTP client of its own, and no SQLite package in this build. The pull request beetlebugorg/ztcl#1327 (stacked on #1319) adds `ztcl::crypto hash` and `hmac`. With them, `lib/sigv4.tcl` signs the calls of Bedrock. Without them, `lib/sig.tcl` uses the field `script_sha256` of `ztcl::meter record`, and the `aws` program is the transport.
 - The name lookup of ztcl (`sys.resolve`) reads only literal addresses, `localhost`, and `/etc/hosts`. It sends no DNS query. `lib/sigv4.tcl` gets the address of Bedrock from `getent ahostsv4` and opens it with `-servername`. So the daemon runs with `--net any`: a rule for a host name does not match an address.
 - `ztcl::tls socket` gives a channel with no non-blocking mode. The wait for the first byte of a reply yields, and the read of the rest blocks the daemon.
@@ -90,10 +90,10 @@ The RP id is `localhost` and the origin is `http://localhost:PORT`. The checks a
 
 From the live runs of the level `vm` (issue #2):
 
-1. The guest image has no `/bin/sh` and no links of the applets, and its root is read-only. A script with `#!/bin/sh` failed, and a child shell found no `tr` or `awk`. roost mounts a tmpfs on `/bin` with busybox and its links before each command. The image should have them.
+1. The guest image has no `/bin/sh` and no links of the applets, and its root is read-only. A script with `#!/bin/sh` failed, and a child shell found no `tr` or `awk`. jcode mounts a tmpfs on `/bin` with busybox and its links before each command. The image should have them.
 2. The image has busybox only: no git, no compiler, and no way to add a package. Most agents cannot build or test in the guest. A larger signed image, or a second share with tools of the host read-only, would help.
 3. Only the first share mounts (`EBUSY` for another folder), so `--write` cannot reach the guest.
-4. The close of the channel does not end the guest (ztcl#1330), and the delete of the guest gives the channel no end of file. roost deletes the guest and wakes the waiting coroutine itself.
+4. The close of the channel does not end the guest (ztcl#1330), and the delete of the guest gives the channel no end of file. jcode deletes the guest and wakes the waiting coroutine itself.
 5. No cgroups and no Landlock in the guest (ztcl#1315).
 6. A runner built with `zig build` has no download for `image fetch` (`ZTCL VM UNAVAILABLE`). This was the cause of the refused fetch in round 2. A release runner has it.
 
@@ -149,9 +149,9 @@ A backend `host` above `vm`: the daemon starts a host in the cloud (AWS EC2 firs
 
 Commands:
 
-- `roost host start --profile P`: starts a host from the profile P (an image, a type of instance, a region, the caps) and gives its id.
-- `roost host run ID --commit HASH --job NAME`: runs a job on a commit and streams the result lines to the transcript.
-- `roost host stop ID`.
+- `jcode host start --profile P`: starts a host from the profile P (an image, a type of instance, a region, the caps) and gives its id.
+- `jcode host run ID --commit HASH --job NAME`: runs a job on a commit and streams the result lines to the transcript.
+- `jcode host stop ID`.
 - `start --isolation host --profile P`: an agent whose `run` tool runs on the host.
 
 The interface of `lib/isolate.tcl` stays the same: `check` gives a reason when the profile or the AWS access is absent, `open` starts or takes a host, `run` sends one command and yields until its end, and `close` stops the host.

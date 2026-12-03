@@ -3,7 +3,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Read [DISCUSSIONS.md](https://github.com/beetlebugorg/roost/blob/main/DISCUSSIONS.md) first. Do not report a security problem here.
+        Read [DISCUSSIONS.md](https://github.com/beetlebugorg/jcode/blob/main/DISCUSSIONS.md) first. Do not report a security problem here.
   - type: input
     id: version
     attributes:

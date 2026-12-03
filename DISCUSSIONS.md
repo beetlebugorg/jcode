@@ -1,6 +1,6 @@
 # Discussions
 
-This page is for a person or an AI agent who starts a GitHub Discussion of roost to report a bug, give an idea, or ask a question.
+This page is for a person or an AI agent who starts a GitHub Discussion of jcode to report a bug, give an idea, or ask a question.
 
 A Discussion is a request. No work starts from it without the approval of the owner.
 
@@ -17,16 +17,16 @@ The coordinator of the project must see the fault. Give:
 
 | Field | What to give |
 |---|---|
-| Version | The commit of roost, the version of ztcl (`ztcl --version`), and the platform. |
+| Version | The commit of jcode, the version of ztcl (`ztcl --version`), and the platform. |
 | Steps | The commands, with their options, from `serve` on. Say the isolation level and the model, or `fake:` with the steps of the fake provider. |
-| Result | What roost gave: the state, the reason, and the transcript entries (`read ID --json`). |
+| Result | What jcode gave: the state, the reason, and the transcript entries (`read ID --json`). |
 | Expected | What you expect. |
 
 ## An idea
 
 | Field | What to give |
 |---|---|
-| The use | What you want an agent or the coordinator to do, and why roost cannot do it today. |
+| The use | What you want an agent or the coordinator to do, and why jcode cannot do it today. |
 | The surface | The command, the option, the tool, or the page that you propose, with one example. |
 | What it must not break | The isolation levels, the sign-in, and the rule of no dependency. |
 

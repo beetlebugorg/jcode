@@ -13,16 +13,16 @@
 # It refuses floats, tags, indefinite lengths, and a nesting past 16:
 # WebAuthn needs none of them.
 
-namespace eval harness::cbor {}
+namespace eval jcode::cbor {}
 
-proc harness::cbor::decode {bytes} {
+proc jcode::cbor::decode {bytes} {
     lassign [item $bytes 0] v end
     if {$end != [string length $bytes]} { error "CBOR: bytes after the value" }
     return $v
 }
 
 # Reads one value at the offset I. Gives {value end}.
-proc harness::cbor::item {b i {depth 0}} {
+proc jcode::cbor::item {b i {depth 0}} {
     if {$depth > 16} { error "CBOR: too deep" }
     if {$i >= [string length $b]} { error "CBOR: the end of the data" }
     binary scan $b @${i}cu ib
@@ -69,7 +69,7 @@ proc harness::cbor::item {b i {depth 0}} {
     }
 }
 
-proc harness::cbor::Arg {b i info} {
+proc jcode::cbor::Arg {b i info} {
     if {$info < 24} { return [list $info $i] }
     switch $info {
         24 { set f cu; set n 1 }
@@ -80,11 +80,14 @@ proc harness::cbor::Arg {b i info} {
     }
     if {$i + $n > [string length $b]} { error "CBOR: the end of the data" }
     binary scan $b @$i$f v
+    # A length past the data is an error here: a scan of Wu can give a
+    # negative number, and a count of items needs at least a byte each.
+    if {$v < 0 || $v > [string length $b]} { error "CBOR: the end of the data" }
     list $v [expr {$i + $n}]
 }
 
 # The value of KEY (a tagged value) in the map M, or "".
-proc harness::cbor::get {m key} {
+proc jcode::cbor::get {m key} {
     if {[lindex $m 0] ne "m"} { return "" }
     foreach {k v} [lindex $m 1] {
         if {$k eq $key} { return $v }
@@ -93,7 +96,7 @@ proc harness::cbor::get {m key} {
 }
 
 # The writer, for the tests: the same tagged values.
-proc harness::cbor::encode {v} {
+proc jcode::cbor::encode {v} {
     lassign $v tag x
     switch $tag {
         i { if {$x >= 0} { return [Head 0 $x] } else { return [Head 1 [expr {-1 - $x}]] } }
@@ -106,7 +109,7 @@ proc harness::cbor::encode {v} {
     error "CBOR: no tag $tag"
 }
 
-proc harness::cbor::Head {major n} {
+proc jcode::cbor::Head {major n} {
     set m [expr {$major << 5}]
     if {$n < 24} { return [binary format c [expr {$m | $n}]] }
     if {$n < 256} { return [binary format cc [expr {$m | 24}] $n] }

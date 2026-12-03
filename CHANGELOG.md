@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The project is now jcode: the program, the command, the Tcl namespace `jcode`, the repository, and the site. With no state folder `~/.local/state/jcode`, jcode uses the folder `~/.local/state/roost` of an earlier install. jcode reads no environment variable of the old name, so no variable changes.
+- jcode is a ztcl project (`ztcl.project`): `ztcl build` makes the program `build/jcode`, and `ztcl test` runs the tests that need no capability. The launcher of the source tree is `bin/jcode`.
+- The repository has no binary file. The pictures of the docs come from a scripted run with the fake provider at the docs build (`tools/shots.mjs`), and CI runs the examples of the command reference (`tools/doc-examples.tcl`).
 - The first version: the daemon, the agent loop with the tools, the isolation levels `none`, `process`, and `vm`, the providers (AWS Bedrock with SigV4 in Tcl or the `aws` program, and a fake provider for the tests), the command line, the terminal client, the window client, and the web page with a passkey sign-in.
 - The security checks of the daemon: the Host header, the token, the passkey session with the Origin and the CSRF token (also on the sign-in routes of a session), a cap on the open connections, bytes that are not UTF-8 in a request, a cap on the file size of `read_file` and `edit_file`, and a stop that never ends the process group of the daemon.
 - The end states `done`, `asks`, `stalled`, `failed`, `capped`, and `stopped`; `interrupt`, the idle and time limits of a command, trusted checks, `cost`, `diff`, `--clone`, and the resume of running agents after a restart.

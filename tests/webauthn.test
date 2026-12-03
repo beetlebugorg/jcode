@@ -13,18 +13,18 @@ set RP localhost
 
 proc cd64 {type challenge {origin ""}} {
     if {$origin eq ""} { set origin $::O }
-    harness::u::b64url [harness::u::jo type [harness::u::js $type] challenge [harness::u::js $challenge] origin [harness::u::js $origin]]
+    jcode::u::b64url [jcode::u::jo type [jcode::u::js $type] challenge [jcode::u::js $challenge] origin [jcode::u::js $origin]]
 }
 proc authData {flags count {cred ""} {rp localhost}} {
-    set ad [harness::sig::sha256 $rp][binary format cuIu $flags $count]
+    set ad [jcode::sig::sha256 $rp][binary format cuIu $flags $count]
     if {$cred ne ""} {
         lassign $cred id key
-        append ad [string repeat \x00 16][binary format Su [string length $id]]$id[harness::cbor::encode $key]
+        append ad [string repeat \x00 16][binary format Su [string length $id]]$id[jcode::cbor::encode $key]
     }
     return $ad
 }
 proc attObj {ad} {
-    harness::u::b64url [harness::cbor::encode [list m [list {t fmt} {t none} {t attStmt} {m {}} {t authData} [list b $ad]]]]
+    jcode::u::b64url [jcode::cbor::encode [list m [list {t fmt} {t none} {t attStmt} {m {}} {t authData} [list b $ad]]]]
 }
 
 # An Ed25519 passkey.
@@ -37,13 +37,13 @@ if {$::have(crypto)} {
 
 test webauthn-1 {CBOR reads what it writes, and refuses bad data} -body {
     set v {m {{i 1} {i 2} {i -7} {a {{t hé} {b ab} {s true}}}}}
-    list [expr {[harness::cbor::decode [harness::cbor::encode $v]] eq $v}] \
-        [catch {harness::cbor::decode \x1f} e1] $e1 [catch {harness::cbor::decode \x82\x01} e2] $e2 [catch {harness::cbor::decode \xc1\x01} e3] $e3
+    list [expr {[jcode::cbor::decode [jcode::cbor::encode $v]] eq $v}] \
+        [catch {jcode::cbor::decode \x1f} e1] $e1 [catch {jcode::cbor::decode \x82\x01} e2] $e2 [catch {jcode::cbor::decode \xc1\x01} e3] $e3
 } -result {1 1 {CBOR: an indefinite length} 1 {CBOR: the end of the data} 1 {CBOR: a tag}}
 
 test webauthn-2 {register: an Ed25519 passkey} -constraints crypto -body {
     set ad [authData 0x45 0 [list $credId $edKey]]
-    set k [harness::webauthn::register [cd64 webauthn.create CH1] [attObj $ad] CH1 $O $RP]
+    set k [jcode::webauthn::register [cd64 webauthn.create CH1] [attObj $ad] CH1 $O $RP]
     list [expr {[dict get $k id] eq $credId}] [dict get $k alg] [expr {[dict get $k pub] eq $edPub}] [dict get $k count]
 } -result {1 -8 1 0}
 
@@ -60,7 +60,7 @@ test webauthn-3 {register refuses each bad field} -constraints crypto -body {
         [cd64 webauthn.create CH1] [authData 0x45 0 [list $credId {m {{i 1} {i 3} {i 3} {i -257}}}]] \
         [cd64 webauthn.create CH1] "$good\x00" \
     ] {
-        catch {harness::webauthn::register $cd [attObj $ad] CH1 $O $RP} e
+        catch {jcode::webauthn::register $cd [attObj $ad] CH1 $O $RP} e
         set e
     }
 } -result {{the client data type is not webauthn.create} {the challenge does not match} {the origin http://evil.example is not http://localhost:7717} {the RP id hash does not match} {the user was not present} {the user was not verified} {the authenticator data has no credential} {a bad key: x} {bytes after the authenticator data}}
@@ -70,42 +70,42 @@ if {$::have(crypto)} { dict set edCred pub $edPub }
 proc edAssert {challenge count {origin ""} {tamper 0} {rp localhost}} {
     set cd [cd64 webauthn.get $challenge $origin]
     set ad [authData 0x05 $count "" $rp]
-    set msg $ad[harness::sig::sha256 [harness::u::unb64url $cd]]
+    set msg $ad[jcode::sig::sha256 [jcode::u::unb64url $cd]]
     set sig [ztcl::crypto sign ed25519 $::seed $msg]
     if {$tamper} { set ad [authData 0x05 [expr {$count + 1}] "" $rp] }
-    list $cd [harness::u::b64url $ad] [harness::u::b64url $sig]
+    list $cd [jcode::u::b64url $ad] [jcode::u::b64url $sig]
 }
 
 test webauthn-4 {assert: a valid Ed25519 sign-in gives the new count} -constraints crypto -body {
     lassign [edAssert CH3 5] cd ad sig
-    harness::webauthn::assert $cd $ad $sig $edCred CH3 $O $RP
+    jcode::webauthn::assert $cd $ad $sig $edCred CH3 $O $RP
 } -result 5
 
 test webauthn-5 {assert refuses a changed signature, a replay of the counter, a bad origin, and a bad challenge} -constraints crypto -body {
     set out {}
     lassign [edAssert CH3 5 "" 1] cd ad sig
-    lappend out [catch {harness::webauthn::assert $cd $ad $sig $edCred CH3 $O $RP} e] $e
+    lappend out [catch {jcode::webauthn::assert $cd $ad $sig $edCred CH3 $O $RP} e] $e
     lassign [edAssert CH3 5] cd ad sig
-    lappend out [catch {harness::webauthn::assert $cd $ad $sig [dict replace $edCred count 5] CH3 $O $RP} e] $e
+    lappend out [catch {jcode::webauthn::assert $cd $ad $sig [dict replace $edCred count 5] CH3 $O $RP} e] $e
     lassign [edAssert CH3 6 http://localhost:9999] cd ad sig
-    lappend out [catch {harness::webauthn::assert $cd $ad $sig $edCred CH3 $O $RP} e] $e
+    lappend out [catch {jcode::webauthn::assert $cd $ad $sig $edCred CH3 $O $RP} e] $e
     lassign [edAssert CH3 6] cd ad sig
-    lappend out [catch {harness::webauthn::assert $cd $ad $sig $edCred CH4 $O $RP} e] $e
+    lappend out [catch {jcode::webauthn::assert $cd $ad $sig $edCred CH4 $O $RP} e] $e
     lassign [edAssert CH3 6] cd ad sig
     set other [dict replace $edCred pub [ztcl::crypto pubkey ed25519 [string repeat \x01 32]]]
-    lappend out [catch {harness::webauthn::assert $cd $ad $sig $other CH3 $O $RP} e] $e
+    lappend out [catch {jcode::webauthn::assert $cd $ad $sig $other CH3 $O $RP} e] $e
 } -result {1 {the signature is not valid} 1 {the counter did not grow: a copied passkey?} 1 {the origin http://localhost:9999 is not http://localhost:7717} 1 {the challenge does not match} 1 {the signature is not valid}}
 
 test webauthn-6 {with no signature command, each sign-in fails closed} -constraints crypto -body {
     lassign [edAssert CH3 9] cd ad sig
-    set harness::sig::crypto 0
-    set r [list [catch {harness::webauthn::assert $cd $ad $sig $edCred CH3 $O $RP} e] $e]
-    set harness::sig::crypto 1
+    set jcode::sig::crypto 0
+    set r [list [catch {jcode::webauthn::assert $cd $ad $sig $edCred CH3 $O $RP} e] $e]
+    set jcode::sig::crypto 1
     set r
 } -result {1 {sign-in is off: this ztcl has no command that checks a signature: it needs `ztcl::crypto verify` (Ed25519 and ECDSA P-256)}}
 
 test webauthn-7 {this ztcl has no signature command: sign-in fails closed} -constraints nocrypto -body {
-    list [catch {harness::webauthn::assert x y z {id a alg -8 pub b count 0} c $O $RP} e] [string match {sign-in is off*} $e]
+    list [catch {jcode::webauthn::assert x y z {id a alg -8 pub b count 0} c $O $RP} e] [string match {sign-in is off*} $e]
 } -result {1 1}
 
 test webauthn-8 {an ES256 passkey from openssl: register and sign in} -constraints {crypto openssl} -body {
@@ -115,13 +115,13 @@ test webauthn-8 {an ES256 passkey from openssl: register and sign in} -constrain
     set f [open $d/pub.der rb]; set der [read $f]; close $f
     set point [string range $der end-64 end]
     set key [list m [list {i 1} {i 2} {i 3} {i -7} {i -1} {i 1} {i -2} [list b [string range $point 1 32]] {i -3} [list b [string range $point 33 64]]]]
-    set k [harness::webauthn::register [cd64 webauthn.create R1] [attObj [authData 0x45 1 [list $credId $key]]] R1 $O $RP]
+    set k [jcode::webauthn::register [cd64 webauthn.create R1] [attObj [authData 0x45 1 [list $credId $key]]] R1 $O $RP]
     set cd [cd64 webauthn.get L1]
     set ad [authData 0x05 2]
-    harness::u::spitBytes $d/msg $ad[harness::sig::sha256 [harness::u::unb64url $cd]]
+    jcode::u::spitBytes $d/msg $ad[jcode::sig::sha256 [jcode::u::unb64url $cd]]
     exec openssl dgst -sha256 -sign $d/k.pem -out $d/sig $d/msg 2>@1
     set f [open $d/sig rb]; set sig [read $f]; close $f
-    set good [harness::webauthn::assert $cd [harness::u::b64url $ad] [harness::u::b64url $sig] $k L1 $O $RP]
-    set bad [catch {harness::webauthn::assert $cd [harness::u::b64url [authData 0x05 3]] [harness::u::b64url $sig] $k L1 $O $RP} e]
+    set good [jcode::webauthn::assert $cd [jcode::u::b64url $ad] [jcode::u::b64url $sig] $k L1 $O $RP]
+    set bad [catch {jcode::webauthn::assert $cd [jcode::u::b64url [authData 0x05 3]] [jcode::u::b64url $sig] $k L1 $O $RP} e]
     list [dict get $k alg] [string length [dict get $k pub]] $good $bad $e
 } -result {-7 65 2 1 {the signature is not valid}}

@@ -1,6 +1,6 @@
 # The state folder
 
-The daemon keeps its state in one folder: `~/.local/state/roost` by default, or `--state DIR`. The folder has the mode 0700. Each file of an agent has the mode 0600.
+The daemon keeps its state in one folder: `~/.local/state/jcode` by default, or `--state DIR`. The folder has the mode 0700. Each file of an agent has the mode 0600.
 
 | File | What it has |
 |---|---|

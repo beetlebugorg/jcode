@@ -28,7 +28,7 @@
 # the socket opens the address with -servername. The network policy of
 # the daemon must then allow the address: `--net any`.
 
-namespace eval harness::sigv4 {
+namespace eval jcode::sigv4 {
     variable creds {}
     # The name lookup goes through getent (see https): with no getent
     # (macOS), the aws program stays the transport.
@@ -39,19 +39,19 @@ namespace eval harness::sigv4 {
         && ![catch {package require ztcl::tls}] && $getent ne ""}]
 }
 
-proc harness::sigv4::Hex {bytes} { binary encode hex $bytes }
+proc jcode::sigv4::Hex {bytes} { binary encode hex $bytes }
 
-proc harness::sigv4::Sha {text} {
+proc jcode::sigv4::Sha {text} {
     Hex [ztcl::crypto hash sha256 [encoding convertto utf-8 $text]]
 }
 
-proc harness::sigv4::Mac {key text} {
+proc jcode::sigv4::Mac {key text} {
     ztcl::crypto hmac sha256 $key [encoding convertto utf-8 $text]
 }
 
 # The URI encoding of SigV4: each byte but A-Z a-z 0-9 - _ . ~ becomes
 # %XX. With slash 0, a "/" stays.
-proc harness::sigv4::Enc {text {slash 1}} {
+proc jcode::sigv4::Enc {text {slash 1}} {
     set out ""
     foreach c [split [encoding convertto utf-8 $text] ""] {
         if {[string match {[A-Za-z0-9_.~-]} $c] || (!$slash && $c eq "/")} {
@@ -64,7 +64,7 @@ proc harness::sigv4::Enc {text {slash 1}} {
 }
 
 # The signing key for a date (YYYYMMDD), a region, and a service.
-proc harness::sigv4::Key {secret date region service} {
+proc jcode::sigv4::Key {secret date region service} {
     set k [encoding convertto utf-8 AWS4$secret]
     foreach part [list $date $region $service aws4_request] {
         set k [Mac $k $part]
@@ -79,7 +79,7 @@ proc harness::sigv4::Key {secret date region service} {
 # X-Amz-Date, X-Amz-Security-Token (with a token), and Authorization.
 # It gives the steps too, for the tests: a dict with headers, creq,
 # sts, and sig.
-proc harness::sigv4::sign {method host path query headers body region service creds amzdate} {
+proc jcode::sigv4::sign {method host path query headers body region service creds amzdate} {
     set date [string range $amzdate 0 7]
     dict set headers Host $host
     dict set headers X-Amz-Date $amzdate
@@ -109,11 +109,11 @@ proc harness::sigv4::sign {method host path query headers body region service cr
 }
 
 # The [default] keys of a credentials file, or an empty dict.
-proc harness::sigv4::FileCreds {path} {
+proc jcode::sigv4::FileCreds {path} {
     if {![file readable $path]} { return {} }
     set in 0
     set d {}
-    foreach line [split [harness::u::slurp $path] \n] {
+    foreach line [split [jcode::u::slurp $path] \n] {
         set line [string trim $line]
         if {[regexp {^\[(.*)\]$} $line -> name]} {
             set in [expr {[string trim $name] eq "default"}]
@@ -130,7 +130,7 @@ proc harness::sigv4::FileCreds {path} {
 # The credentials, from memory, the file, or the aws program. It must
 # run in a coroutine. It gives a dict with ok, and the credentials or
 # error. No catch spans the yield of the aws program.
-proc harness::sigv4::creds {home} {
+proc jcode::sigv4::creds {home} {
     variable creds
     if {$creds ne "" && ([dict get $creds expires] == 0 || [dict get $creds expires] > [clock seconds] + 300)} {
         return [dict create ok 1 creds $creds]
@@ -140,12 +140,12 @@ proc harness::sigv4::creds {home} {
         set creds $c
         return [dict create ok 1 creds $c]
     }
-    set r [harness::isolate::program [list $::harness::provider::aws configure export-credentials --format process < /dev/null 2>@1] 60]
+    set r [jcode::isolate::program [list $::jcode::provider::aws configure export-credentials --format process < /dev/null 2>@1] 60]
     if {[dict get $r code] != 0} {
         return [dict create ok 0 error "aws configure export-credentials failed (exit [dict get $r code])"]
     }
     if {[catch {
-        set t [harness::u::parse [dict get $r output]]
+        set t [jcode::u::parse [dict get $r output]]
         set c [dict create id [dict get $t AccessKeyId] secret [dict get $t SecretAccessKey] expires 0]
         if {[dict exists $t SessionToken]} { dict set c token [dict get $t SessionToken] }
         if {[dict exists $t Expiration] && [dict get $t Expiration] ne ""} {
@@ -161,7 +161,7 @@ proc harness::sigv4::creds {home} {
 }
 
 # The decoded body of a chunked reply.
-proc harness::sigv4::Unchunk {data} {
+proc jcode::sigv4::Unchunk {data} {
     set out ""
     set i 0
     while {1} {
@@ -176,9 +176,9 @@ proc harness::sigv4::Unchunk {data} {
 
 # One HTTPS request. It must run in a coroutine. It gives a dict:
 # status and body (text), or status 0 and error. It never throws.
-proc harness::sigv4::https {host path headers body} {
+proc jcode::sigv4::https {host path headers body} {
     set bytes [encoding convertto utf-8 $body]
-    set r [harness::isolate::program [list $::harness::sigv4::getent ahostsv4 $host < /dev/null 2>@1] 30]
+    set r [jcode::isolate::program [list $::jcode::sigv4::getent ahostsv4 $host < /dev/null 2>@1] 30]
     set ip [lindex [dict get $r output] 0]
     if {[dict get $r code] != 0 || ![regexp {^\d+\.\d+\.\d+\.\d+$} $ip]} {
         return [dict create status 0 error "no address for $host"]
@@ -198,7 +198,7 @@ proc harness::sigv4::https {host path headers body} {
     # A TLS channel of ztcl has no non-blocking mode: the wait for the
     # first byte (the time of the model) yields, and the read of the
     # rest blocks.
-    harness::isolate::Running [list sock $ch ""]
+    jcode::isolate::Running [list sock $ch ""]
     yield
     if {[catch {
         fileevent $ch readable {}
@@ -207,7 +207,7 @@ proc harness::sigv4::https {host path headers body} {
         set data ""
         set err $e
     }
-    harness::isolate::Running ""
+    jcode::isolate::Running ""
     catch {close $ch}
     if {[info exists err]} { return [dict create status 0 error "the reply of $host: $err"] }
     set end [string first \r\n\r\n $data]
@@ -224,7 +224,7 @@ proc harness::sigv4::https {host path headers body} {
 
 # The Converse call of Bedrock, signed in Tcl. It gives the reply JSON
 # as text, or an error.
-proc harness::sigv4::converse {home region model json} {
+proc jcode::sigv4::converse {home region model json} {
     set c [creds $home]
     if {![dict get $c ok]} { return [dict create ok 0 error [dict get $c error]] }
     set host bedrock-runtime.$region.amazonaws.com
@@ -236,7 +236,7 @@ proc harness::sigv4::converse {home region model json} {
     if {[dict get $r status] != 200} {
         # A 403 can come from old credentials: load them again next time.
         if {[dict get $r status] == 403} { variable creds; set creds {} }
-        return [dict create ok 0 error "Bedrock gave HTTP [dict get $r status]: [harness::u::line [dict get $r body] 400]"]
+        return [dict create ok 0 error "Bedrock gave HTTP [dict get $r status]: [jcode::u::line [dict get $r body] 400]"]
     }
     dict create ok 1 body [dict get $r body]
 }

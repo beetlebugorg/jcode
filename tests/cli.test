@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+#
+# The command line with no daemon: the default state folder.
+
+test cli-1 {the default state folder is ~/.local/state/jcode, or the folder of the old name roost when it is the only one} -body {
+    set h [tmpdir clihome]
+    set a [dict get [jcode::cli::parse {list} $h] state]
+    file mkdir $h/.local/state/roost
+    set b [dict get [jcode::cli::parse {list} $h] state]
+    file mkdir $h/.local/state/jcode
+    set c [dict get [jcode::cli::parse {list} $h] state]
+    list [string map [list $h ~] $a] [string map [list $h ~] $b] [string map [list $h ~] $c]
+} -result {~/.local/state/jcode ~/.local/state/roost ~/.local/state/jcode}

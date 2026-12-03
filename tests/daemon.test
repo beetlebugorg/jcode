@@ -15,12 +15,12 @@ proc serve {state} {
     return $pid
 }
 proc cli {args} {
-    set plan [harness::cli::parse [list {*}$args --state $::dst] ""]
-    if {[catch {harness::cli::run $plan} r]} { return "ERR $r" }
+    set plan [jcode::cli::parse [list {*}$args --state $::dst] ""]
+    if {[catch {jcode::cli::run $plan} r]} { return "ERR $r" }
     return $r
 }
 proc raw {method path headers {body ""}} {
-    set port [string trim [harness::u::slurp [file join $::dst port]]]
+    set port [string trim [jcode::u::slurp [file join $::dst port]]]
     set h [list Host 127.0.0.1:$port {*}$headers]
     set ch [socket 127.0.0.1 $port]
     fconfigure $ch -translation binary
@@ -35,16 +35,16 @@ proc raw {method path headers {body ""}} {
 
 set ::dst [tmpdir dstate]
 set ::dw [tmpdir dwork]
-harness::u::spit $::dw/a.txt "alpha\n"
+jcode::u::spit $::dw/a.txt "alpha\n"
 set brief [file join [tmpdir brief] brief.txt]
-harness::u::spit $brief "Read a.txt and ask me a question."
+jcode::u::spit $brief "Read a.txt and ask me a question."
 set fake [file join [tmpdir dfake] f.json]
-harness::u::spit $fake {[{"text":"reading","tools":[{"name":"read_file","input":{"path":"a.txt"}}]},
+jcode::u::spit $fake {[{"text":"reading","tools":[{"name":"read_file","input":{"path":"a.txt"}}]},
  {"tools":[{"name":"ask_coordinator","input":{"question":"Shall I go on?\u001b[31m"}}]},
  {"text":"I go on.","tools":[{"name":"list_files","input":{}}],"delay":1500},
  {"text":"finished","tools":[{"name":"finish","input":{"report":"all good"}}]}]}
 set ::dpid [serve $::dst]
-set token [string trim [harness::u::slurp [file join $::dst token]]]
+set token [string trim [jcode::u::slurp [file join $::dst token]]]
 
 test daemon-1 {the token file has the mode 0600, and the state folder 0700} -body {
     list [file attributes [file join $::dst token] -permissions] [file attributes $::dst -permissions]
@@ -83,7 +83,7 @@ test daemon-4 {list gives one line for each agent} -body {
 } -result 1
 
 test daemon-5 {the API refuses: no token, a bad token, a token with an Origin, a bad Host, a session POST with no session} -body {
-    set port [string trim [harness::u::slurp [file join $::dst port]]]
+    set port [string trim [jcode::u::slurp [file join $::dst port]]]
     list [raw GET /api/agents {}] [raw GET /api/agents {Authorization {Bearer bad}}] \
         [raw GET /api/agents [list Authorization "Bearer $token" Origin http://localhost:$port]] \
         [raw GET /api/agents [list Authorization "Bearer $token" Host evil.example:$port]] \
@@ -115,12 +115,12 @@ test daemon-9 {an agent id with other characters is refused by the API} -body {
 test daemon-10 {diff shows a changed file and the full text of a new file} -body {
     set g [tmpdir dgit]
     exec git -C $g init -q
-    harness::u::spit $g/a.txt "one\n"
+    jcode::u::spit $g/a.txt "one\n"
     exec git -C $g add a.txt
     exec git -C $g -c user.name=t -c user.email=t@example.com commit -qm init
     set f [file join $g f.json]
-    harness::u::spit $f {[{"tools":[{"name":"edit_file","input":{"path":"a.txt","old":"one","new":"two"}},{"name":"write_file","input":{"path":"new.txt","content":"fresh\n"}}]}]}
-    harness::u::spit $g/.git/info/exclude "f.json\n"
+    jcode::u::spit $f {[{"tools":[{"name":"edit_file","input":{"path":"a.txt","old":"one","new":"two"}},{"name":"write_file","input":{"path":"new.txt","content":"fresh\n"}}]}]}
+    jcode::u::spit $g/.git/info/exclude "f.json\n"
     set id [cli start --dir $g --model fake:$f --brief $brief --isolation none]
     cli wait $id --timeout 20
     set d [cli diff $id]

@@ -2,15 +2,15 @@
 
 ## Report a problem
 
-Report a security problem in private, with [a new security advisory](https://github.com/beetlebugorg/roost/security/advisories/new). Do not use a Discussion, an issue, or a pull request for it. Give the commit of roost, the version of ztcl, the platform, and the steps.
+Report a security problem in private, with [a new security advisory](https://github.com/beetlebugorg/jcode/security/advisories/new). Do not use a Discussion, an issue, or a pull request for it. Give the commit of jcode, the version of ztcl, the platform, and the steps.
 
 The project answers in the advisory. It gives no dates.
 
 A problem of ztcl itself (an isolation level, a capability, a limit) goes to [the advisories of ztcl](https://github.com/beetlebugorg/ztcl/security/advisories/new).
 
-## What roost can reach
+## What jcode can reach
 
-roost runs coding agents. An agent reads and writes the files of its work folder, and, with `--run`, runs commands. The daemon calls the model provider (AWS Bedrock) with the AWS credentials of the user. It listens on 127.0.0.1 only.
+jcode runs coding agents. An agent reads and writes the files of its work folder, and, with `--run`, runs commands. The daemon calls the model provider (AWS Bedrock) with the AWS credentials of the user. It listens on 127.0.0.1 only.
 
 ## What the isolation levels protect
 
@@ -25,7 +25,7 @@ The level applies to the commands of the `run` tool. The file tools stay inside 
 - `--net` gives a command the network. With the network, a command can send each file that it can read to another host. At the level `process`, that is each file of the user.
 - `none`, and `--net` at the level `process`, give the agent the power of the user. Use them only with a model and a brief that you trust, or on a machine with no secret.
 - The `check` tool runs a command of the coordinator at the level `none`. The agent cannot change the command, but it can change the files that the command reads, such as a `Makefile` or a test.
-- A change of an agent is not reviewed. Read the diff (`roost diff ID`) before you merge it or run it.
+- A change of an agent is not reviewed. Read the diff (`jcode diff ID`) before you merge it or run it.
 
 ## In scope
 

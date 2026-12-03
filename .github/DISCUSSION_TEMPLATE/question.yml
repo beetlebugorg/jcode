@@ -3,7 +3,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Read [DISCUSSIONS.md](https://github.com/beetlebugorg/roost/blob/main/DISCUSSIONS.md) first. The answer can become a change of a page.
+        Read [DISCUSSIONS.md](https://github.com/beetlebugorg/jcode/blob/main/DISCUSSIONS.md) first. The answer can become a change of a page.
   - type: input
     id: read
     attributes:

@@ -32,7 +32,7 @@ The credentials come from `~/.aws/credentials`, or from `aws configure export-cr
 
 `fake:PATH` is the fake provider of the tests. PATH is an absolute path to a JSON array with one step for each model call: `text`, `tools` (a list of `{name, input}`), and optional `stop`, `error`, `delay` (ms), `in`, `out`, `cache_read`, and `cache_write`. After the last step, the fake calls `finish`.
 
-## Environment of bin/run
+## Environment of bin/jcode
 
 | Variable | What it does |
 |---|---|
@@ -44,6 +44,6 @@ The credentials come from `~/.aws/credentials`, or from `aws configure export-cr
 
 The variables of a command:
 
-- At the level `none`: `HOME`, `PATH`, and the AWS variables that `bin/run` gives, and the variables of `--env`. No other variable of your shell.
+- At the level `none`: `HOME`, `PATH`, and the AWS variables that `bin/jcode` gives, and the variables of `--env`. No other variable of your shell.
 - At the level `process`: `HOME`, `TMPDIR` (a folder of the scratch folder), and the variables of `--env`. The shell uses its default `PATH`.
 - At the level `vm`: the variables of the guest, and the variables of `--env`.

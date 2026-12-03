@@ -16,7 +16,7 @@
 #     a passkey sign-in. Each POST of a session needs the Origin of the
 #     daemon and the header X-CSRF with the token of the session.
 
-namespace eval harness::daemon {
+namespace eval jcode::daemon {
     variable state ""
     variable port 0
     variable token ""
@@ -32,66 +32,66 @@ namespace eval harness::daemon {
     variable on {}
 }
 
-proc harness::daemon::origin {} {
+proc jcode::daemon::origin {} {
     variable port
     return http://localhost:$port
 }
 
 # Reads or makes the token file. Gives the token.
-proc harness::daemon::Token {state} {
+proc jcode::daemon::Token {state} {
     set f [file join $state token]
     if {![file exists $f]} {
-        harness::u::spit $f [harness::u::randhex 32] 0o600
+        jcode::u::spit $f [jcode::u::randhex 32] 0o600
     }
     file attributes $f -permissions 00600
-    string trim [harness::u::slurp $f]
+    string trim [jcode::u::slurp $f]
 }
 
-proc harness::daemon::Config {state} {
+proc jcode::daemon::Config {state} {
     variable defaults
     set f [file join $state config.json]
     set c $defaults
-    if {[file exists $f]} { set c [dict merge $c [harness::u::parse [harness::u::slurp $f]]] }
+    if {[file exists $f]} { set c [dict merge $c [jcode::u::parse [jcode::u::slurp $f]]] }
     return $c
 }
 
 # Starts the daemon in the state folder STATE on ADDR:PORT. Gives the
 # one-time code of the first passkey.
-proc harness::daemon::start {state addr port} {
+proc jcode::daemon::start {state addr port} {
     variable token
     variable config
     variable sessions
     file mkdir $state
     file attributes $state -permissions 00700
-    set ::harness::daemon::state [file normalize $state]
+    set ::jcode::daemon::state [file normalize $state]
     set token [Token $state]
     set config [Config $state]
-    set harness::provider::region [dict get $config region]
+    set jcode::provider::region [dict get $config region]
     array unset sessions
-    harness::agent::init $state
-    set srv [harness::http::serve $addr $port harness::daemon::Handle]
-    set ::harness::daemon::port [lindex [fconfigure $srv -sockname] 2]
-    harness::u::spit [file join $state port] $::harness::daemon::port
-    harness::u::spit [file join $state pid] [pid]
-    set code [harness::web::init $state [origin]]
+    jcode::agent::init $state
+    set srv [jcode::http::serve $addr $port jcode::daemon::Handle]
+    set ::jcode::daemon::port [lindex [fconfigure $srv -sockname] 2]
+    jcode::u::spit [file join $state port] $::jcode::daemon::port
+    jcode::u::spit [file join $state pid] [pid]
+    set code [jcode::web::init $state [origin]]
     return [list $srv $code]
 }
 
-proc harness::daemon::Json {ch code body {extra {}}} {
-    harness::http::reply $ch $code application/json $body $extra
+proc jcode::daemon::Json {ch code body {extra {}}} {
+    jcode::http::reply $ch $code application/json $body $extra
 }
 
-proc harness::daemon::Err {ch code text} {
-    Json $ch $code [harness::u::jo error [harness::u::js $text]]
+proc jcode::daemon::Err {ch code text} {
+    Json $ch $code [jcode::u::jo error [jcode::u::js $text]]
 }
 
-proc harness::daemon::Header {req name} {
+proc jcode::daemon::Header {req name} {
     set h [dict get $req headers]
     if {[dict exists $h $name]} { return [dict get $h $name] }
     return ""
 }
 
-proc harness::daemon::Cookie {req name} {
+proc jcode::daemon::Cookie {req name} {
     foreach part [split [Header $req cookie] ";"] {
         if {[regexp {^\s*([^=]+)=(.*)$} $part -> k v] && $k eq $name} { return $v }
     }
@@ -99,56 +99,56 @@ proc harness::daemon::Cookie {req name} {
 }
 
 # The session of the request, or "".
-proc harness::daemon::Session {req} {
+proc jcode::daemon::Session {req} {
     variable sessions
     set sid [Cookie $req sid]
     if {$sid eq "" || ![info exists sessions($sid)]} { return "" }
-    if {[dict get $sessions($sid) until] < [harness::u::now]} { unset sessions($sid); return "" }
+    if {[dict get $sessions($sid) until] < [jcode::u::now]} { unset sessions($sid); return "" }
     return $sid
 }
 
-proc harness::daemon::newSession {} {
+proc jcode::daemon::newSession {} {
     variable sessions
     variable sessionMs
-    set sid [harness::u::randhex 32]
-    set sessions($sid) [dict create csrf [harness::u::randhex 16] until [expr {[harness::u::now] + $sessionMs}]]
+    set sid [jcode::u::randhex 32]
+    set sessions($sid) [dict create csrf [jcode::u::randhex 16] until [expr {[jcode::u::now] + $sessionMs}]]
     return $sid
 }
 
-proc harness::daemon::endSession {sid} {
+proc jcode::daemon::endSession {sid} {
     variable sessions
     catch {unset sessions($sid)}
 }
 
-proc harness::daemon::csrf {sid} {
+proc jcode::daemon::csrf {sid} {
     variable sessions
     dict get $sessions($sid) csrf
 }
 
 # Gives "token", "session", or an error text for the reply 401 or 403.
-proc harness::daemon::Who {req} {
+proc jcode::daemon::Who {req} {
     variable token
     set auth [Header $req authorization]
     if {$auth ne ""} {
         if {[Header $req origin] ne ""} { return "refused: a token from a page" }
-        if {[regexp {^Bearer (\S+)$} $auth -> t] && [harness::u::same $t $token]} { return token }
+        if {[regexp {^Bearer (\S+)$} $auth -> t] && [jcode::u::same $t $token]} { return token }
         return "refused: a bad token"
     }
     set sid [Session $req]
     if {$sid eq ""} { return "refused: no session" }
     if {[dict get $req method] ne "GET"} {
         if {[Header $req origin] ne [origin]} { return "refused: a bad origin" }
-        if {![harness::u::same [Header $req x-csrf] [csrf $sid]]} { return "refused: a bad CSRF token" }
+        if {![jcode::u::same [Header $req x-csrf] [csrf $sid]]} { return "refused: a bad CSRF token" }
     }
     return session
 }
 
-proc harness::daemon::Handle {req} {
+proc jcode::daemon::Handle {req} {
     variable port
     set ch [dict get $req chan]
     set host [Header $req host]
     if {$host ni [list localhost:$port 127.0.0.1:$port]} {
-        return [harness::http::reply $ch 421 text/plain "a bad Host header"]
+        return [jcode::http::reply $ch 421 text/plain "a bad Host header"]
     }
     set path [dict get $req path]
     if {[string match /api/* $path]} {
@@ -159,21 +159,21 @@ proc harness::daemon::Handle {req} {
         dict set req who $who
         return [Api $req]
     }
-    harness::web::handle $req
+    jcode::web::handle $req
 }
 
-proc harness::daemon::Meta {id} {
-    harness::agent::metaJson [harness::agent::meta $id]
+proc jcode::daemon::Meta {id} {
+    jcode::agent::metaJson [jcode::agent::meta $id]
 }
 
-proc harness::daemon::Api {req} {
+proc jcode::daemon::Api {req} {
     variable config
     set ch [dict get $req chan]
     set m [dict get $req method]
     set parts [lrange [split [dict get $req path] /] 2 end]
     set body {}
     if {$m eq "POST" && [string trim [dict get $req body]] ne ""} {
-        if {[catch {harness::u::parse [dict get $req body]} body] || [catch {dict size $body}]} {
+        if {[catch {jcode::u::parse [dict get $req body]} body] || [catch {dict size $body}]} {
             return [Err $ch 400 "the body is not a JSON object"]
         }
     }
@@ -181,7 +181,7 @@ proc harness::daemon::Api {req} {
     if {$top ne "agents"} { return [Err $ch 404 "no such path"] }
     if {$id eq ""} {
         if {$m eq "GET"} {
-            return [Json $ch 200 [harness::u::jo agents [harness::u::jl [lmap i [harness::agent::ids] { Meta $i }]]]]
+            return [Json $ch 200 [jcode::u::jo agents [jcode::u::jl [lmap i [jcode::agent::ids] { Meta $i }]]]]
         }
         if {$m eq "POST"} {
             set o [dict filter $body script {k v} { expr {$k in {model dir brief level net run max_turns max_tokens max_out
@@ -189,12 +189,12 @@ proc harness::daemon::Api {req} {
             set o [dict merge [dict create level [dict get $config isolation] max_turns [dict get $config max_turns] \
                 max_tokens [dict get $config max_tokens] max_out [dict get $config max_out] \
                 idle_timeout [dict get $config idle_timeout] exec_timeout [dict get $config exec_timeout] mem [dict get $config mem]] $o]
-            if {[catch {harness::agent::start $o} r]} { return [Err $ch 400 $r] }
-            return [Json $ch 200 [harness::u::jo id [harness::u::js $r]]]
+            if {[catch {jcode::agent::start $o} r]} { return [Err $ch 400 $r] }
+            return [Json $ch 200 [jcode::u::jo id [jcode::u::js $r]]]
         }
         return [Err $ch 405 "use GET or POST"]
     }
-    if {![harness::agent::exists $id]} { return [Err $ch 404 "no agent $id"] }
+    if {![jcode::agent::exists $id]} { return [Err $ch 404 "no agent $id"] }
     switch -- $m/$verb {
         GET/ { return [Json $ch 200 [Meta $id]] }
         GET/read {
@@ -208,17 +208,17 @@ proc harness::daemon::Api {req} {
         }
         POST/send {
             set text [expr {[dict exists $body text] ? [dict get $body text] : ""}]
-            if {[catch {harness::agent::send $id $text [expr {[dict get $req who] eq "token" ? "coordinator" : "owner"}]} e]} {
+            if {[catch {jcode::agent::send $id $text [expr {[dict get $req who] eq "token" ? "coordinator" : "owner"}]} e]} {
                 return [Err $ch 409 $e]
             }
             return [Json $ch 200 [Meta $id]]
         }
         POST/stop {
-            harness::agent::stop $id
+            jcode::agent::stop $id
             return [Json $ch 200 [Meta $id]]
         }
         POST/interrupt {
-            if {![harness::agent::interrupt $id]} { return [Err $ch 409 "the agent $id runs no command"] }
+            if {![jcode::agent::interrupt $id]} { return [Err $ch 409 "the agent $id runs no command"] }
             return [Json $ch 200 [Meta $id]]
         }
         GET/cost { return [Json $ch 200 [Cost $id]] }
@@ -226,54 +226,54 @@ proc harness::daemon::Api {req} {
     Err $ch 404 "no such path"
 }
 
-proc harness::daemon::Num {q k default} {
+proc jcode::daemon::Num {q k default} {
     if {[dict exists $q $k] && [string is integer -strict [dict get $q $k]] && [dict get $q $k] >= 0} {
         return [dict get $q $k]
     }
     return $default
 }
 
-proc harness::daemon::Entries {id since} {
-    harness::u::jl [lmap e [harness::agent::read $id $since] {
-        harness::u::jo n [harness::u::jn [dict get $e n]] t [harness::u::jn [dict get $e t]] \
-            kind [harness::u::js [dict get $e kind]] text [harness::u::js [dict get $e text]]
+proc jcode::daemon::Entries {id since} {
+    jcode::u::jl [lmap e [jcode::agent::read $id $since] {
+        jcode::u::jo n [jcode::u::jn [dict get $e n]] t [jcode::u::jn [dict get $e t]] \
+            kind [jcode::u::js [dict get $e kind]] text [jcode::u::js [dict get $e text]]
     }]
 }
 
 # The entries after SINCE. With WAIT above 0 and no new entry, the reply
 # waits up to WAIT seconds for one.
-proc harness::daemon::Read {ch id since wait} {
-    set seq [dict get [harness::agent::meta $id] seq]
+proc jcode::daemon::Read {ch id since wait} {
+    set seq [dict get [jcode::agent::meta $id] seq]
     if {$seq > $since || $wait == 0} {
-        return [Json $ch 200 [harness::u::jo state [harness::u::js [dict get [harness::agent::meta $id] state]] last [harness::u::jn $seq] entries [Entries $id $since]]]
+        return [Json $ch 200 [jcode::u::jo state [jcode::u::js [dict get [jcode::agent::meta $id] state]] last [jcode::u::jn $seq] entries [Entries $id $since]]]
     }
-    Hold $ch $id $wait [list harness::daemon::Read $ch $id $since 0] [list harness::daemon::Read $ch $id $since 0]
+    Hold $ch $id $wait [list jcode::daemon::Read $ch $id $since 0] [list jcode::daemon::Read $ch $id $since 0]
 }
 
 # Replies when the agent needs input or ends, or after T seconds.
-proc harness::daemon::Wait {ch id t {timedOut 0}} {
-    set m [harness::agent::meta $id]
+proc jcode::daemon::Wait {ch id t {timedOut 0}} {
+    set m [jcode::agent::meta $id]
     if {[dict get $m state] ne "running" || $timedOut || $t == 0} {
-        return [Json $ch 200 [harness::u::jo timeout [harness::u::jb $timedOut] agent [Meta $id]]]
+        return [Json $ch 200 [jcode::u::jo timeout [jcode::u::jb $timedOut] agent [Meta $id]]]
     }
-    Hold $ch $id $t [list harness::daemon::Wait $ch $id $t] [list harness::daemon::Wait $ch $id 0 1]
+    Hold $ch $id $t [list jcode::daemon::Wait $ch $id $t] [list jcode::daemon::Wait $ch $id 0 1]
 }
 
 # Holds the connection CH: each change of the agent runs ON (which can
 # hold it again), and the end of T seconds runs LATE. The close of the
 # connection removes both.
-proc harness::daemon::Hold {ch id t on late} {
+proc jcode::daemon::Hold {ch id t on late} {
     variable holds
     if {![info exists holds($ch)]} {
-        set holds($ch) [after [expr {$t * 1000}] [list harness::daemon::Late $ch $id $late]]
-        harness::http::longPoll $ch [expr {$t * 1000 + 5000}]
-        harness::http::onDrop $ch [list harness::daemon::Unhold $ch $id]
+        set holds($ch) [after [expr {$t * 1000}] [list jcode::daemon::Late $ch $id $late]]
+        jcode::http::longPoll $ch [expr {$t * 1000 + 5000}]
+        jcode::http::onDrop $ch [list jcode::daemon::Unhold $ch $id]
     }
-    dict set ::harness::daemon::on $ch $on
-    harness::agent::onChange $id [list harness::daemon::Fire $ch]
+    dict set ::jcode::daemon::on $ch $on
+    jcode::agent::onChange $id [list jcode::daemon::Fire $ch]
 }
 
-proc harness::daemon::Fire {ch} {
+proc jcode::daemon::Fire {ch} {
     variable on
     if {![dict exists $on $ch]} return
     set cmd [dict get $on $ch]
@@ -281,7 +281,7 @@ proc harness::daemon::Fire {ch} {
     {*}$cmd
 }
 
-proc harness::daemon::Late {ch id late} {
+proc jcode::daemon::Late {ch id late} {
     variable holds
     unset -nocomplain holds($ch)
     variable on
@@ -289,19 +289,19 @@ proc harness::daemon::Late {ch id late} {
     {*}$late
 }
 
-proc harness::daemon::Unhold {ch id} {
+proc jcode::daemon::Unhold {ch id} {
     variable holds
     variable on
     if {[info exists holds($ch)]} { after cancel $holds($ch); unset holds($ch) }
     if {[info exists on]} { dict unset on $ch }
-    harness::agent::dropWaiter $id [list harness::daemon::Fire $ch]
+    jcode::agent::dropWaiter $id [list jcode::daemon::Fire $ch]
 }
 
 # The cost of an agent: the four token counts, the USD of each with the
 # prices of the config, the model calls, and the times.
-proc harness::daemon::Cost {id} {
+proc jcode::daemon::Cost {id} {
     variable config
-    set m [harness::agent::meta $id]
+    set m [jcode::agent::meta $id]
     set p {}
     if {[dict exists $config prices [dict get $m model]]} { set p [dict get $config prices [dict get $m model]] }
     set rows {}
@@ -310,12 +310,12 @@ proc harness::daemon::Cost {id} {
         set n [dict get $m $k]
         set usd [expr {[dict exists $p $k] ? $n * double([dict get $p $k]) / 1e6 : 0.0}]
         set total [expr {$total + $usd}]
-        lappend rows [harness::u::jo kind [harness::u::js $k] tokens [harness::u::jn $n] usd [harness::u::jn [format %.4f $usd]]]
+        lappend rows [jcode::u::jo kind [jcode::u::js $k] tokens [jcode::u::jn $n] usd [jcode::u::jn [format %.4f $usd]]]
     }
-    set end [expr {[dict get $m state] eq "running" ? [harness::u::now] : max([dict get $m updated], [dict get $m created])}]
-    harness::u::jo id [harness::u::js $id] model [harness::u::js [dict get $m model]] priced [harness::u::jb [expr {$p ne ""}]] \
-        rows [harness::u::jl $rows] usd [harness::u::jn [format %.4f $total]] calls [harness::u::jn [dict get $m turns]] \
-        wall_ms [harness::u::jn [expr {$end - [dict get $m created]}]] model_ms [harness::u::jn [dict get $m model_ms]] \
-        tool_ms [harness::u::jn [dict get $m tool_ms]] \
-        idle_ms [harness::u::jn [expr {[dict get $m idle_ms] + ([dict get $m paused] > 0 && [dict get $m state] ne "running" ? $end - [dict get $m paused] : 0)}]]
+    set end [expr {[dict get $m state] eq "running" ? [jcode::u::now] : max([dict get $m updated], [dict get $m created])}]
+    jcode::u::jo id [jcode::u::js $id] model [jcode::u::js [dict get $m model]] priced [jcode::u::jb [expr {$p ne ""}]] \
+        rows [jcode::u::jl $rows] usd [jcode::u::jn [format %.4f $total]] calls [jcode::u::jn [dict get $m turns]] \
+        wall_ms [jcode::u::jn [expr {$end - [dict get $m created]}]] model_ms [jcode::u::jn [dict get $m model_ms]] \
+        tool_ms [jcode::u::jn [dict get $m tool_ms]] \
+        idle_ms [jcode::u::jn [expr {[dict get $m idle_ms] + ([dict get $m paused] > 0 && [dict get $m state] ne "running" ? $end - [dict get $m paused] : 0)}]]
 }

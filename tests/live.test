@@ -7,12 +7,12 @@
 test live-1 {a Bedrock agent (transport: the variable transport) reads a file with a tool and gives its word} -constraints live -body {
     set st [tmpdir lstate]
     set w [tmpdir lwork]
-    harness::u::spit $w/a.txt "heliotrope\n"
-    harness::agent::init $st
-    set id [harness::agent::start [dict create model us.amazon.ergo-1.0 dir $w level none max_turns 3 max_out 300 \
+    jcode::u::spit $w/a.txt "heliotrope\n"
+    jcode::agent::init $st
+    set id [jcode::agent::start [dict create model us.amazon.ergo-1.0 dir $w level none max_turns 3 max_out 300 \
         brief "Read the file a.txt with the tool read_file. Then reply with only the word in it, and end your turn."]]
-    waitFor [list expr "\[dict get \[harness::agent::meta $id\] state\] ne {running}"] 120000
-    set m [harness::agent::meta $id]
-    set texts [lmap e [harness::agent::read $id 0] { if {[dict get $e kind] eq "agent"} { dict get $e text } else continue }]
+    waitFor [list expr "\[dict get \[jcode::agent::meta $id\] state\] ne {running}"] 120000
+    set m [jcode::agent::meta $id]
+    set texts [lmap e [jcode::agent::read $id 0] { if {[dict get $e kind] eq "agent"} { dict get $e text } else continue }]
     list [dict get $m state] [expr {[dict get $m tokens] > 0}] [string match -nocase *heliotrope* $texts] [dict get $m turns]
 } -result {waiting 1 1 *} -match glob

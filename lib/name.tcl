@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: MIT
 #
-# The name and the version of the program. The name is a working name.
-# This constant and the name of the folder are the two places that hold
-# it. The code uses the namespace `harness` and the constant, so a new
-# name is one change here.
+# The name and the version of the program. The project was named roost
+# up to 0.1.0: OLD is that name, for the state folder of an old install.
 
-namespace eval harness {
-    variable NAME roost
+namespace eval jcode {
+    variable NAME jcode
+    variable OLD roost
     variable VERSION 0.1.0
 }

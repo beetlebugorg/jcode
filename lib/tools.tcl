@@ -4,7 +4,7 @@
 # search, run, check, finish, and ask_coordinator. `specs` gives the tool list of the
 # Converse API. `call` runs one tool and gives {ok 0|1 text TEXT}.
 #
-# Each path goes through harness::paths::resolve, so a file tool reaches
+# Each path goes through jcode::paths::resolve, so a file tool reaches
 # only the work folder of the agent. The run tool goes through the
 # isolation backend of the agent (isolate.tcl). At the level `none` a
 # command has the full power of the user. ask_coordinator and finish
@@ -15,7 +15,7 @@
 # fixed words: the agent gives only the name, and no text of the agent
 # goes to the command line.
 
-namespace eval harness::tools {
+namespace eval jcode::tools {
     variable readMax 60000
     # read_file and edit_file refuse a larger file: the daemon reads the
     # whole file into its memory.
@@ -24,20 +24,20 @@ namespace eval harness::tools {
     variable searchMax 200
 }
 
-proc harness::tools::Spec {name text props required} {
+proc jcode::tools::Spec {name text props required} {
     set ps {}
     foreach {k type desc} $props {
-        lappend ps $k [harness::u::jo type [harness::u::js $type] description [harness::u::js $desc]]
+        lappend ps $k [jcode::u::jo type [jcode::u::js $type] description [jcode::u::js $desc]]
     }
-    set req [harness::u::jl [lmap r $required { harness::u::js $r }]]
-    set schema [harness::u::jo type [harness::u::js object] properties [ztcl::json object {*}$ps] required $req]
-    harness::u::jo toolSpec [harness::u::jo name [harness::u::js $name] description [harness::u::js $text] \
-        inputSchema [harness::u::jo json $schema]]
+    set req [jcode::u::jl [lmap r $required { jcode::u::js $r }]]
+    set schema [jcode::u::jo type [jcode::u::js object] properties [ztcl::json object {*}$ps] required $req]
+    jcode::u::jo toolSpec [jcode::u::jo name [jcode::u::js $name] description [jcode::u::js $text] \
+        inputSchema [jcode::u::jo json $schema]]
 }
 
 # The toolConfig JSON of an agent. RUN is 0 when the run tool is off.
 # CHECKS is the list of the names of the trusted checks.
-proc harness::tools::config {run {checks {}}} {
+proc jcode::tools::config {run {checks {}}} {
     set t {}
     lappend t [Spec read_file "Read a text file of the work folder. Paths are relative to the work folder." \
         {path string "The path." offset integer "The first line, from 1." limit integer "The most lines."} {path}]
@@ -61,25 +61,25 @@ proc harness::tools::config {run {checks {}}} {
         {report string "The final report."} {report}]
     lappend t [Spec ask_coordinator "Ask the coordinator a question and wait for the answer. Use it when you need a decision or data that you do not have." \
         {question string "The question."} {question}]
-    harness::u::jo tools [harness::u::jl $t]
+    jcode::u::jo tools [jcode::u::jl $t]
 }
 
 # Runs the tool NAME with the input dict IN for the agent with the work
 # folder ROOT and the isolation handle ISO. Gives {ok 0|1 text TEXT}.
-proc harness::tools::call {root iso name in {checks {}}} {
+proc jcode::tools::call {root iso name in {checks {}}} {
     # The run and check tools yield, and no catch may span a yield.
     if {$name eq "check"} {
         set n [expr {[dict exists $in name] ? [dict get $in name] : ""}]
         if {![dict exists $checks $n]} {
-            return [dict create ok 0 text "error: no check \"[harness::u::line $n 40]\": use one of [join [dict keys $checks] {, }]"]
+            return [dict create ok 0 text "error: no check \"[jcode::u::line $n 40]\": use one of [join [dict keys $checks] {, }]"]
         }
         set h [dict merge $iso [dict create level none mode all]]
-        set r [harness::isolate::run $h [dict get $checks $n]]
+        set r [jcode::isolate::run $h [dict get $checks $n]]
         return [dict create ok [expr {[dict get $r code] == 0}] text "exit [dict get $r code]\n[dict get $r output]"]
     }
     if {$name eq "run"} {
         if {![dict exists $in command]} { return [dict create ok 0 text "error: the input needs \"command\""] }
-        set r [harness::isolate::run $iso [dict get $in command]]
+        set r [jcode::isolate::run $iso [dict get $in command]]
         set out [dict get $r output]
         if {[dict get $r code] == 126 && [string match error:* $out]} { return [dict create ok 0 text $out] }
         return [dict create ok [expr {[dict get $r code] == 0}] text "exit [dict get $r code]\n$out"]
@@ -90,22 +90,22 @@ proc harness::tools::call {root iso name in {checks {}}} {
     return $r
 }
 
-proc harness::tools::Arg {in key {default ""}} {
+proc jcode::tools::Arg {in key {default ""}} {
     if {[dict exists $in $key]} { return [dict get $in $key] }
     if {[llength [info level 0]] < 4} { error "the input needs \"$key\"" }
     return $default
 }
 
-proc harness::tools::Do {root iso name in} {
+proc jcode::tools::Do {root iso name in} {
     variable readMax
     variable listMax
     variable searchMax
     switch $name {
         read_file {
-            set p [harness::paths::resolve $root [Arg $in path]]
+            set p [jcode::paths::resolve $root [Arg $in path]]
             if {![file isfile $p]} { error "no file [Arg $in path]" }
             Size $p
-            set lines [split [harness::u::slurpAny $p] \n]
+            set lines [split [jcode::u::slurpAny $p] \n]
             set from [expr {max(1, [Arg $in offset 1])}]
             set n [Arg $in limit 0]
             set to [expr {$n > 0 ? $from + $n - 2 : [llength $lines] - 1}]
@@ -116,31 +116,31 @@ proc harness::tools::Do {root iso name in} {
             return [dict create ok 1 text $text]
         }
         write_file {
-            set p [harness::paths::resolve $root [Arg $in path]]
+            set p [jcode::paths::resolve $root [Arg $in path]]
             if {[file isdirectory $p]} { error "a folder has the path [Arg $in path]" }
-            set dir [harness::paths::resolve $root [harness::paths::rel $root [file dirname $p]]]
+            set dir [jcode::paths::resolve $root [jcode::paths::rel $root [file dirname $p]]]
             file mkdir $dir
             # mkdir can follow a link: check the path again.
-            set p [harness::paths::resolve $root [Arg $in path]]
-            Keep $p { harness::u::spit $p [Arg $in content] }
+            set p [jcode::paths::resolve $root [Arg $in path]]
+            Keep $p { jcode::u::spit $p [Arg $in content] }
             return [dict create ok 1 text "wrote [string length [Arg $in content]] characters to [Arg $in path]"]
         }
         edit_file {
-            set p [harness::paths::resolve $root [Arg $in path]]
+            set p [jcode::paths::resolve $root [Arg $in path]]
             if {![file isfile $p]} { error "no file [Arg $in path]" }
             Size $p
-            set text [harness::u::slurpAny $p]
+            set text [jcode::u::slurpAny $p]
             set old [Arg $in old]
             if {$old eq ""} { error "old is empty" }
             set n [llength [regexp -all -inline -indices ***=$old $text]]
             if {$n != 1} { error "old occurs $n times; it must occur once" }
             set i [string first $old $text]
             set text [string replace $text $i [expr {$i + [string length $old] - 1}] [Arg $in new]]
-            Keep $p { harness::u::spit $p $text }
+            Keep $p { jcode::u::spit $p $text }
             return [dict create ok 1 text "edited [Arg $in path]"]
         }
         list_files {
-            set p [harness::paths::resolve $root [Arg $in path .]]
+            set p [jcode::paths::resolve $root [Arg $in path .]]
             set out {}
             Walk $root $p out $listMax
             set text [join $out \n]
@@ -150,20 +150,20 @@ proc harness::tools::Do {root iso name in} {
         search {
             set re [Arg $in pattern]
             if {[catch {regexp -- $re ""}]} { error "bad regular expression" }
-            set p [harness::paths::resolve $root [Arg $in path .]]
+            set p [jcode::paths::resolve $root [Arg $in path .]]
             set files {}
-            if {[file isfile $p]} { set files [list [harness::paths::rel $root $p]] } else { Walk $root $p files 5000 }
+            if {[file isfile $p]} { set files [list [jcode::paths::rel $root $p]] } else { Walk $root $p files 5000 }
             set out {}
             foreach f $files {
                 if {[string index $f end] eq "/"} continue
-                if {[catch {harness::paths::resolve $root $f} abs] || ![file isfile $abs]} continue
+                if {[catch {jcode::paths::resolve $root $f} abs] || ![file isfile $abs]} continue
                 if {[file size $abs] > 1000000} continue
-                if {[catch {harness::u::slurp $abs} text]} continue
+                if {[catch {jcode::u::slurp $abs} text]} continue
                 set n 0
                 foreach line [split $text \n] {
                     incr n
                     if {[regexp -- $re $line]} {
-                        lappend out "$f:$n: [harness::u::line $line 200]"
+                        lappend out "$f:$n: [jcode::u::line $line 200]"
                         if {[llength $out] >= $searchMax} break
                     }
                 }
@@ -178,26 +178,26 @@ proc harness::tools::Do {root iso name in} {
 # Runs SCRIPT, which writes the file P in place of the old one, and
 # gives the new file the permissions of the old one (such as the
 # execute bit).
-proc harness::tools::Keep {p script} {
+proc jcode::tools::Keep {p script} {
     set old [expr {[file isfile $p] ? [file attributes $p -permissions] : ""}]
     uplevel 1 $script
     if {$old ne ""} { file attributes $p -permissions $old }
 }
 
-proc harness::tools::Size {p} {
+proc jcode::tools::Size {p} {
     variable fileMax
     if {[file size $p] > $fileMax} { error "the file is larger than $fileMax bytes: use run, or search" }
 }
 
 # Lists the files below DIR as paths relative to ROOT. A folder ends with
 # "/". It skips .git and does not follow a link to a folder.
-proc harness::tools::Walk {root dir var max} {
+proc jcode::tools::Walk {root dir var max} {
     upvar 1 $var out
     foreach p [lsort [glob -nocomplain -directory $dir -- * .?*]] {
         if {[llength $out] >= $max} return
         set tail [file tail $p]
         if {$tail in {. .. .git}} continue
-        set r [harness::paths::rel $root $p]
+        set r [jcode::paths::rel $root $p]
         if {[file type $p] eq "directory"} {
             lappend out $r/
             Walk $root $p out $max

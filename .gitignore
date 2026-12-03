@@ -5,3 +5,11 @@
 zig-out/
 node_modules/
 _site/
+build/
+# The pictures of the docs come from tools/shots.mjs at the docs build.
+docs/images/
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp

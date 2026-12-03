@@ -1,4 +1,4 @@
-# Use roost from a coordinator session
+# Use jcode from a coordinator session
 
 A coordinator is often an AI session, such as Claude Code, that runs shell commands. This guide shows the commands that it uses: `start`, `wait`, `ask`, `send`, `interrupt`, `read`, and `cost`. Each prints short, plain text, and `read --json` prints JSON.
 
@@ -13,8 +13,8 @@ The examples use the fake provider (`fake:FILE`), so they run with no model and 
 ## Start and wait
 
 ```sh
-bin/run start --dir fk --model fake:$PWD/fk/fake.json --brief brief.md --isolation none --run all
-bin/run wait a5 --timeout 10
+jcode start --dir fk --model fake:$PWD/fk/fake.json --brief brief.md --isolation none --run all
+jcode wait a5 --timeout 10
 ```
 
 ```
@@ -27,8 +27,8 @@ a5 asks none turns 1/40 tokens 120 (in100 out20 cr0 cw0) fake:fk/fake.json fk | 
 ## Answer a question
 
 ```sh
-bin/run ask a5
-printf 'Yes.\nKeep it short.\n' | bin/run send a5 -
+jcode ask a5
+printf 'Yes.\nKeep it short.\n' | jcode send a5 -
 ```
 
 ```
@@ -41,9 +41,9 @@ a5 running none turns 1/40 tokens 120 (in100 out20 cr0 cw0) fake:fk/fake.json fk
 ## Stop a command
 
 ```sh
-bin/run interrupt a5
-bin/run wait a5 --timeout 10
-bin/run read a5 --since 2
+jcode interrupt a5
+jcode wait a5 --timeout 10
+jcode read a5 --since 2
 ```
 
 ```
@@ -64,7 +64,7 @@ a5 done none turns 3/40 tokens 360 (in300 out60 cr0 cw0) fake:fk/fake.json fk | 
 `read ID --since N` prints the entries after N. A coordinator keeps the last number that it read:
 
 ```sh
-bin/run read a5 --since 7 --json
+jcode read a5 --since 7 --json
 ```
 
 ```json

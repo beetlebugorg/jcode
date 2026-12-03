@@ -7,15 +7,15 @@ test gui-1 {the window client lists, reads, and sends} -constraints ztk -body {
     set st [tmpdir gstate]
     set w [tmpdir gwork]
     set fake [file join $w f.json]
-    harness::u::spit $fake {[{"tools":[{"name":"ask_coordinator","input":{"question":"Which color?"}}]},{"text":"ok"}]}
+    jcode::u::spit $fake {[{"tools":[{"name":"ask_coordinator","input":{"question":"Which color?"}}]},{"text":"ok"}]}
     set pid [exec $::ztcl --allow file,channels,exec,socket,clock,event,thread,meter --exec-env PATH=/usr/bin:/bin \
         --tclsh [file join $::srcRoot main.tcl] serve --state $st --port 0 >& $st.log &]
     waitFor [list file exists [file join $st port]] 20000
     after 200
     set brief [file join $w brief.txt]
-    harness::u::spit $brief go
-    harness::cli::run [harness::cli::parse [list start --dir $w --model fake:$fake --brief $brief --isolation none --state $st] ""]
-    harness::cli::run [harness::cli::parse [list wait a1 --timeout 20 --state $st] ""]
+    jcode::u::spit $brief go
+    jcode::cli::run [jcode::cli::parse [list start --dir $w --model fake:$fake --brief $brief --isolation none --state $st] ""]
+    jcode::cli::run [jcode::cli::parse [list wait a1 --timeout 20 --state $st] ""]
     set r [catch {exec $::ztk --headless --allow socket,channels,file,clock,event [file join $::srcRoot tests gui-check.tcl] $st 2>@1} out]
     exec kill $pid
     # ztk can print a note of a slow frame on the standard error.

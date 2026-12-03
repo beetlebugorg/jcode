@@ -5,12 +5,12 @@ Two agents in one folder write over the changes of each other. Give each agent i
 ## Start two agents
 
 ```sh
-bin/run start --dir w-readme --clone hello --branch agent/readme \
+jcode start --dir w-readme --clone hello --branch agent/readme \
     --model us.amazon.ergo-1.0 --brief brief-readme.md --isolation process
-bin/run start --dir w-test --clone hello --branch agent/test \
+jcode start --dir w-test --clone hello --branch agent/test \
     --model us.amazon.ergo-1.0 --brief brief-test.md --isolation process \
     --run all --check 'test=sh test.sh'
-bin/run list
+jcode list
 ```
 
 ```
@@ -20,15 +20,15 @@ a2 running process turns 2/40 tokens 1703 (in1474 out229 cr0 cw0) $0.0 us.amazon
 a3 running process turns 1/40 tokens 857 (in825 out32 cr0 cw0) $0.0 us.amazon.ergo-1.0 …
 ```
 
-`--clone hello` makes the folder `w-readme` as a git clone of `hello` (a path or a URL), on the new branch `agent/readme`. The folder must not exist. roost records the start commit, and `diff` compares with it.
+`--clone hello` makes the folder `w-readme` as a git clone of `hello` (a path or a URL), on the new branch `agent/readme`. The folder must not exist. jcode records the start commit, and `diff` compares with it.
 
 `--check 'test=sh test.sh'` gives the agent the tool `check` with the name `test`. The check runs on the host, outside the sandbox, with a command that the agent cannot change. The agent sees only its output.
 
 ## Wait for both
 
 ```sh
-bin/run wait a2 --timeout 300
-bin/run wait a3 --timeout 300
+jcode wait a2 --timeout 300
+jcode wait a3 --timeout 300
 ```
 
 ```
@@ -43,7 +43,7 @@ a3 done process turns 15/40 tokens 94410 (in2665 out7404 cr74575 cw9766) us.amaz
 Each clone has its own branch. Read the diff of each agent, commit in its clone, and fetch the branch into the main repository:
 
 ```sh
-bin/run diff a2
+jcode diff a2
 git -C w-readme add -A && git -C w-readme commit -m "Add a README"
 git -C hello fetch ../w-readme agent/readme
 ```
@@ -54,5 +54,5 @@ A work folder that is a git worktree has its git folders outside the folder. At 
 
 ## Limits
 
-- ztcl 1.0.0-beta.7 runs at most 8 agents with a command at the level `process` at one time. A later ztcl has the option `--threads-process`, and `bin/run` asks for 64.
+- ztcl 1.0.0-beta.7 runs at most 8 agents with a command at the level `process` at one time. A later ztcl has the option `--threads-process`, and `bin/jcode` asks for 64.
 - Each agent at the level `process` has the memory limit of `--mem` (a later ztcl than beta.7).

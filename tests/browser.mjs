@@ -29,7 +29,7 @@ if (!chromium || !ztcl) {
   process.exit(2);
 }
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const tmp = mkdtempSync(join(tmpdir(), "harness-browser-"));
+const tmp = mkdtempSync(join(tmpdir(), "jcode-browser-"));
 let failed = 0;
 const check = (name, ok, detail = "") => {
   console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : ": " + detail}`);

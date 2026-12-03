@@ -6,7 +6,7 @@
 
 set pw [tmpdir prov]
 set stub [file join $pw aws]
-harness::u::spit $stub [string map [list @LOG@ [file join $pw args.txt]] {#!/bin/sh
+jcode::u::spit $stub [string map [list @LOG@ [file join $pw args.txt]] {#!/bin/sh
 printf '%s\n' "$@" > @LOG@
 case "$1" in
 configure) printf '{"Version":1,"AccessKeyId":"AKID","SecretAccessKey":"SK","SessionToken":"TOK","Expiration":"2099-01-01T00:00:00+00:00"}\n' ;;
@@ -25,42 +25,42 @@ proc inCo {script} {
 }
 
 test provider-1 {the aws CLI transport: the request files, the reply, and the four token counts} -body {
-    set old [list $harness::provider::transport $harness::provider::aws]
-    set harness::provider::transport aws
-    set harness::provider::aws $stub
-    set req [dict create system S messages [list {{"role":"user","content":[{"text":"go"}]}}] tools [harness::tools::config 0] maxTokens 50 turn 0 dir $pw]
-    set r [inCo [list harness::provider::call us.amazon.ergo-1.0 $req]]
-    lassign $old harness::provider::transport harness::provider::aws
-    set args [split [string trim [harness::u::slurp $pw/args.txt]] \n]
+    set old [list $jcode::provider::transport $jcode::provider::aws]
+    set jcode::provider::transport aws
+    set jcode::provider::aws $stub
+    set req [dict create system S messages [list {{"role":"user","content":[{"text":"go"}]}}] tools [jcode::tools::config 0] maxTokens 50 turn 0 dir $pw]
+    set r [inCo [list jcode::provider::call us.amazon.ergo-1.0 $req]]
+    lassign $old jcode::provider::transport jcode::provider::aws
+    set args [split [string trim [jcode::u::slurp $pw/args.txt]] \n]
     list [dict get $r ok] [dict get $r texts] [lmap u [dict get $r uses] { lrange $u 0 1 }] \
         [dict get $r in] [dict get $r out] [dict get $r cache_read] [dict get $r cache_write] \
         [lrange $args 0 1] [expr {"file://$pw/req-messages.json" in $args}]
 } -result {1 {{hi café}} {{t1 finish}} 7 3 11 2 {bedrock-runtime converse} 1}
 
 test provider-2 {an agent of the aws CLI transport ends with its report} -body {
-    set old [list $harness::provider::transport $harness::provider::aws]
-    set harness::provider::transport aws
-    set harness::provider::aws $stub
+    set old [list $jcode::provider::transport $jcode::provider::aws]
+    set jcode::provider::transport aws
+    set jcode::provider::aws $stub
     set st [tmpdir prov-state]
-    harness::agent::init $st
-    set id [harness::agent::start [dict create model us.amazon.ergo-1.0 dir $pw brief go]]
-    waitFor {expr {[dict get [harness::agent::meta $id] state] ne "running"}}
-    lassign $old harness::provider::transport harness::provider::aws
-    set m [harness::agent::meta $id]
+    jcode::agent::init $st
+    set id [jcode::agent::start [dict create model us.amazon.ergo-1.0 dir $pw brief go]]
+    waitFor {expr {[dict get [jcode::agent::meta $id] state] ne "running"}}
+    lassign $old jcode::provider::transport jcode::provider::aws
+    set m [jcode::agent::meta $id]
     list [dict get $m state] [dict get $m report] [dict get $m tokens]
 } -result {done ok 23}
 
 test provider-3 {the credentials of aws configure export-credentials stay in memory} -body {
-    set old $harness::provider::aws
-    set harness::provider::aws $stub
-    set harness::sigv4::creds {}
-    set c [inCo [list harness::sigv4::creds [tmpdir no-home]]]
-    set harness::provider::aws $old
-    set harness::sigv4::creds {}
+    set old $jcode::provider::aws
+    set jcode::provider::aws $stub
+    set jcode::sigv4::creds {}
+    set c [inCo [list jcode::sigv4::creds [tmpdir no-home]]]
+    set jcode::provider::aws $old
+    set jcode::sigv4::creds {}
     list [dict get $c ok] [dict get $c creds id] [dict get $c creds token] [expr {[dict get $c creds expires] > [clock seconds]}]
 } -result {1 AKID TOK 1}
 
 test provider-4 {the HTTPS transport looks up the name, and a refused connection is an error, not a fault} -constraints getent -body {
-    set r [inCo [list harness::sigv4::https localhost /x {} {}]]
+    set r [inCo [list jcode::sigv4::https localhost /x {} {}]]
     list [dict get $r status] [string match "the connection to localhost:*" [dict get $r error]]
 } -result {0 1}

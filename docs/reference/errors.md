@@ -1,6 +1,6 @@
 # Errors
 
-An error of the command line prints `roost: TEXT`, with the exit code 1. An error of the daemon starts with its HTTP status. This page lists the texts by where they come from.
+An error of the command line prints `jcode: TEXT`, with the exit code 1. An error of the daemon starts with its HTTP status. This page lists the texts by where they come from.
 
 ## start
 
@@ -10,7 +10,7 @@ An error of the command line prints `roost: TEXT`, with the exit code 1. An erro
 | `no folder DIR` | The work folder does not exist. Make it, or use `--clone`. |
 | `no isolation level "L": use one of none, process, vm` | A bad `--isolation`. |
 | `the host gives no process isolation: …` | The host has no Landlock, user namespaces, or cgroup v2. |
-| `the daemon has no capability thread` (or `vm`) | `bin/run` was not used, or the runner lacks the capability. |
+| `the daemon has no capability thread` (or `vm`) | `bin/jcode` was not used, or the runner lacks the capability. |
 | `no guest image "ztcl-guest" in the store of ztcl::vm: …` | The level `vm` needs the guest image ([Isolation](isolation.md#vm)). |
 | `the work folder is a git worktree, and its git folders are outside it: …` | Use `--clone`, or give each folder with `--write`. |
 | `--clone needs --branch, and --branch needs --clone` | Give both. |
@@ -24,7 +24,7 @@ An error of the command line prints `roost: TEXT`, with the exit code 1. An erro
 
 | Text | Cause |
 |---|---|
-| ``no daemon: start it with `roost serve` `` | No file `port` in the state folder. |
+| ``no daemon: start it with `jcode serve` `` | No file `port` in the state folder. |
 | `no daemon on port N: …` | The daemon is not running. |
 | `404: no agent ID` | A bad id. |
 | `409: the agent ID is stopped` (or `capped`) | `send` to an agent that cannot go on. |

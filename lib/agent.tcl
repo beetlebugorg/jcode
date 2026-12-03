@@ -27,7 +27,7 @@
 # A message of the coordinator goes to the model as text. No code here
 # runs it as a command.
 
-namespace eval harness::agent {
+namespace eval jcode::agent {
     variable root ""
     variable A
     variable M
@@ -56,13 +56,13 @@ namespace eval harness::agent {
         idle_timeout 300 exec_timeout 1800 mem "" write {} env {} checks {} base ""}
 }
 
-proc harness::agent::Dir {id} {
+proc jcode::agent::Dir {id} {
     variable root
     file join $root agents $id
 }
 
 # Reads each agent of the state folder ROOT.
-proc harness::agent::init {stateRoot} {
+proc jcode::agent::init {stateRoot} {
     variable root $stateRoot
     variable A
     variable M
@@ -70,11 +70,11 @@ proc harness::agent::init {stateRoot} {
     foreach d [lsort -dictionary [glob -nocomplain -type d -directory [file join $root agents] *]] {
         set id [file tail $d]
         if {[catch {
-            set m [harness::u::parse [harness::u::slurp [file join $d meta.json]]]
+            set m [jcode::u::parse [jcode::u::slurp [file join $d meta.json]]]
             set msgs {}
             set f [file join $d messages.jsonl]
             if {[file exists $f]} {
-                foreach line [split [harness::u::slurp $f] \n] {
+                foreach line [split [jcode::u::slurp $f] \n] {
                     if {$line ne ""} { lappend msgs $line }
                 }
             }
@@ -92,88 +92,88 @@ proc harness::agent::init {stateRoot} {
         set M($id) $msgs
         if {[dict get $A($id) state] eq "running"} {
             Log $id state "running: the daemon restarted; the loop goes on from the saved messages"
-            after 0 [list harness::agent::Resume $id]
+            after 0 [list jcode::agent::Resume $id]
         }
     }
 }
 
 # Goes on with a running agent after a restart. Each open tool use of
 # the last reply gets the result "interrupted by a restart".
-proc harness::agent::Resume {id} {
+proc jcode::agent::Resume {id} {
     variable A
     if {[catch {Reopen $id} e]} {
-        Finish $id failed "the resume after a restart failed: [harness::u::line $e 200]"
+        Finish $id failed "the resume after a restart failed: [jcode::u::line $e 200]"
         return
     }
     # The loop runs to its first wait in this call: an error before it
     # (such as a state of an older version) ends the agent with the
     # reason, and makes no background error. The catch is outside the
     # coroutine, so it spans no yield of the loop.
-    if {[catch {coroutine [Co $id] harness::agent::Loop $id "" restart} e]} {
-        Finish $id failed "the resume after a restart failed: [harness::u::line $e 200]"
+    if {[catch {coroutine [Co $id] jcode::agent::Loop $id "" restart} e]} {
+        Finish $id failed "the resume after a restart failed: [jcode::u::line $e 200]"
     }
 }
 
-proc harness::agent::exists {id} {
+proc jcode::agent::exists {id} {
     variable A
     info exists A($id)
 }
 
-proc harness::agent::meta {id} {
+proc jcode::agent::meta {id} {
     variable A
     return $A($id)
 }
 
-proc harness::agent::ids {} {
+proc jcode::agent::ids {} {
     variable A
     lsort -dictionary [array names A]
 }
 
-proc harness::agent::metaJson {m} {
+proc jcode::agent::metaJson {m} {
     variable metaSchema
     ztcl::json encode -schema $metaSchema $m
 }
 
-proc harness::agent::SaveMeta {id} {
+proc jcode::agent::SaveMeta {id} {
     variable A
-    harness::u::spit [file join [Dir $id] meta.json] [metaJson $A($id)] 0o600
+    jcode::u::spit [file join [Dir $id] meta.json] [metaJson $A($id)] 0o600
 }
 
-proc harness::agent::SaveMessages {id} {
+proc jcode::agent::SaveMessages {id} {
     variable M
-    harness::u::spit [file join [Dir $id] messages.jsonl] "[join $M($id) \n]\n" 0o600
+    jcode::u::spit [file join [Dir $id] messages.jsonl] "[join $M($id) \n]\n" 0o600
 }
 
 # Adds one entry to the transcript.
-proc harness::agent::Log {id kind text} {
+proc jcode::agent::Log {id kind text} {
     variable A
     dict incr A($id) seq
     set n [dict get $A($id) seq]
-    set line [harness::u::jo n [harness::u::jn $n] t [harness::u::jn [harness::u::now]] kind [harness::u::js $kind] text [harness::u::js $text]]
-    harness::u::appendLine [file join [Dir $id] transcript.jsonl] $line
+    set line [jcode::u::jo n [jcode::u::jn $n] t [jcode::u::jn [jcode::u::now]] kind [jcode::u::js $kind] text [jcode::u::js $text]]
+    jcode::u::appendLine [file join [Dir $id] transcript.jsonl] $line
     Notify $id
 }
 
 # The entries with n above SINCE, as a list of dicts.
-proc harness::agent::read {id since} {
+proc jcode::agent::read {id since} {
     set out {}
     set f [file join [Dir $id] transcript.jsonl]
     if {![file exists $f]} { return {} }
-    foreach line [split [harness::u::slurp $f] \n] {
+    foreach line [split [jcode::u::slurp $f] \n] {
         if {$line eq ""} continue
-        set e [harness::u::parse $line]
+        set e [jcode::u::parse $line]
         if {[dict get $e n] > $since} { lappend out $e }
     }
     return $out
 }
 
 # The next id. With PEEK 1, the id stays free.
-proc harness::agent::NextId {{peek 0}} {
+proc jcode::agent::NextId {{peek 0}} {
     variable root
     set f [file join $root next-id]
     set n 1
-    if {[file exists $f]} { set n [string trim [harness::u::slurp $f]] }
-    if {!$peek} { harness::u::spit $f [expr {$n + 1}] }
+    if {[file exists $f]} { set n [string trim [jcode::u::slurp $f]] }
+    if {!$peek} { jcode::u::spit $f [expr {$n + 1}] }
     return a$n
 }
 
@@ -185,7 +185,7 @@ proc harness::agent::NextId {{peek 0}} {
 # start commit). Gives the id. The start fails when the folder or the
 # isolation level is absent, or when the git folder of the work folder
 # is outside the writable paths.
-proc harness::agent::start {opts} {
+proc jcode::agent::start {opts} {
     variable A
     variable M
     variable Iso
@@ -194,7 +194,7 @@ proc harness::agent::start {opts} {
         if {![dict exists $opts $k] || [string trim [dict get $opts $k]] eq ""} { error "the start needs $k" }
     }
     set o [dict merge $defaults $opts]
-    set dir [harness::paths::root [dict get $o dir]]
+    set dir [jcode::paths::root [dict get $o dir]]
     foreach k {max_turns max_tokens max_out} {
         if {![string is integer -strict [dict get $o $k]] || [dict get $o $k] < 1} { error "$k must be a number above 0" }
     }
@@ -205,14 +205,14 @@ proc harness::agent::start {opts} {
     if {[catch {dict size [dict get $o env]}] || [catch {dict size [dict get $o checks]}]} { error "env and checks must be dicts" }
     dict for {k v} [dict get $o env] { if {![regexp {^[A-Za-z_][A-Za-z0-9_]*$} $k]} { error "a bad variable name \"$k\"" } }
     dict for {k v} [dict get $o checks] { if {![regexp {^[A-Za-z0-9_.-]{1,32}$} $k] || [string trim $v] eq ""} { error "a bad check \"$k\"" } }
-    set write [lmap p [dict get $o write] { harness::paths::root $p }]
+    set write [lmap p [dict get $o write] { jcode::paths::root $p }]
     dict set o write $write
     if {[dict get $o level] ne "none"} { GitCheck $dir $write [dict get $o level] }
     # The scratch folder holds the output of a running command. The id
     # is taken only when the isolation opens.
     set id [NextId 1]
     file mkdir [file join [Dir $id] run]
-    if {[catch {harness::isolate::open [dict get $o level] $dir [string is true [dict get $o net]] [Mode [dict get $o run]] \
+    if {[catch {jcode::isolate::open [dict get $o level] $dir [string is true [dict get $o net]] [Mode [dict get $o run]] \
             [dict replace [IsoOpts $o] scratch [file join [Dir $id] run]]} iso]} {
         file delete -force [Dir $id]
         error $iso
@@ -221,23 +221,23 @@ proc harness::agent::start {opts} {
     set A($id) [dict create id $id model [dict get $o model] dir $dir level [dict get $o level] \
         net [string is true [dict get $o net]] run [dict get $o run] state running reason "" question "" report "" turns 0 \
         max_turns [dict get $o max_turns] tokens 0 max_tokens [dict get $o max_tokens] \
-        max_out [dict get $o max_out] in 0 out 0 cache_read 0 cache_write 0 created [harness::u::now] \
-        updated [harness::u::now] seq 0 nudges 0 model_ms 0 tool_ms 0 idle_ms 0 paused 0]
+        max_out [dict get $o max_out] in 0 out 0 cache_read 0 cache_write 0 created [jcode::u::now] \
+        updated [jcode::u::now] seq 0 nudges 0 model_ms 0 tool_ms 0 idle_ms 0 paused 0]
     foreach k {idle_timeout exec_timeout mem write env checks base} { dict set A($id) $k [dict get $o $k] }
     set M($id) {}
     set Iso($id) $iso
-    harness::u::spit [file join [Dir $id] brief.txt] [dict get $o brief] 0o600
+    jcode::u::spit [file join [Dir $id] brief.txt] [dict get $o brief] 0o600
     SaveMeta $id
     SaveMessages $id
     Log $id brief [dict get $o brief]
-    coroutine [Co $id] harness::agent::Loop $id [dict get $o brief]
+    coroutine [Co $id] jcode::agent::Loop $id [dict get $o brief]
     return $id
 }
 
-proc harness::agent::Co {id} { return ::harness::agent::co_$id }
+proc jcode::agent::Co {id} { return ::jcode::agent::co_$id }
 
 # A text of the coordinator or of the owner for the agent.
-proc harness::agent::send {id text {from cli}} {
+proc jcode::agent::send {id text {from cli}} {
     variable A
     variable P
     variable Await
@@ -255,7 +255,7 @@ proc harness::agent::send {id text {from cli}} {
                 return
             }
             SetState $id running
-            coroutine $co harness::agent::Loop $id $text
+            coroutine $co jcode::agent::Loop $id $text
             return
         }
         if {[info exists Await($id)] && $Await($id)} {
@@ -272,32 +272,32 @@ proc harness::agent::send {id text {from cli}} {
     lappend P($id) $text
 }
 
-proc harness::agent::Reopen {id} {
+proc jcode::agent::Reopen {id} {
     variable A
     variable Iso
     if {[info exists Iso($id)]} return
     set m $A($id)
     file mkdir [file join [Dir $id] run]
-    set Iso($id) [harness::isolate::open [dict get $m level] [dict get $m dir] [dict get $m net] [Mode [dict get $m run]] \
+    set Iso($id) [jcode::isolate::open [dict get $m level] [dict get $m dir] [dict get $m net] [Mode [dict get $m run]] \
         [dict replace [IsoOpts $m] scratch [file join [Dir $id] run]]]
 }
 
-proc harness::agent::CloseIso {id} {
+proc jcode::agent::CloseIso {id} {
     variable Iso
     if {[info exists Iso($id)]} {
-        harness::isolate::close $Iso($id)
+        jcode::isolate::close $Iso($id)
         unset Iso($id)
     }
 }
 
 # 1 when the error of a model call can pass with a retry.
-proc harness::agent::Transient {err} {
+proc jcode::agent::Transient {err} {
     regexp -nocase {thrott|too many|rate|429|500|502|503|504|unavailable|timeout|timed out|reset|connection|internal|overload|temporar} $err
 }
 
-proc harness::agent::Mode {run} { expr {$run eq "off" ? "all" : $run} }
+proc jcode::agent::Mode {run} { expr {$run eq "off" ? "all" : $run} }
 
-proc harness::agent::IsoOpts {o} {
+proc jcode::agent::IsoOpts {o} {
     dict create write [dict get $o write] env [dict get $o env] mem [dict get $o mem] \
         idle [dict get $o idle_timeout] limit [dict get $o exec_timeout]
 }
@@ -305,17 +305,17 @@ proc harness::agent::IsoOpts {o} {
 # A work folder that is a git worktree has its git folder outside: a
 # commit then fails in the sandbox. The start fails with the reason
 # unless WRITE has the git folders.
-proc harness::agent::GitCheck {dir write level} {
+proc jcode::agent::GitCheck {dir write level} {
     set g [file join $dir .git]
     if {![file isfile $g]} return
-    if {![regexp {^gitdir:\s*(\S.*?)\s*$} [string trim [harness::u::slurp $g]] -> gd]} return
+    if {![regexp {^gitdir:\s*(\S.*?)\s*$} [string trim [jcode::u::slurp $g]] -> gd]} return
     if {[file pathtype $gd] ne "absolute"} { set gd [file join $dir $gd] }
-    set need [list [harness::paths::real $gd]]
+    set need [list [jcode::paths::real $gd]]
     set cf [file join $gd commondir]
     if {[file exists $cf]} {
-        set c [string trim [harness::u::slurp $cf]]
+        set c [string trim [jcode::u::slurp $cf]]
         if {[file pathtype $c] ne "absolute"} { set c [file join $gd $c] }
-        lappend need [harness::paths::real $c]
+        lappend need [jcode::paths::real $c]
     }
     set missing {}
     foreach n $need {
@@ -330,7 +330,7 @@ proc harness::agent::GitCheck {dir write level} {
     }
 }
 
-proc harness::agent::stop {id} {
+proc jcode::agent::stop {id} {
     variable A
     set st [dict get $A($id) state]
     if {$st in {stopped capped}} return
@@ -340,30 +340,30 @@ proc harness::agent::stop {id} {
 # Stops the command that the agent runs now; the agent goes on, and the
 # tool result says that the coordinator stopped it. Gives 0 when no
 # command runs.
-proc harness::agent::interrupt {id} {
+proc jcode::agent::interrupt {id} {
     variable A
     if {[dict get $A($id) state] ne "running"} { return 0 }
     set co [Co $id]
-    if {![info exists ::harness::isolate::busy($co)] || $::harness::isolate::busy($co) eq ""} { return 0 }
+    if {![info exists ::jcode::isolate::busy($co)] || $::jcode::isolate::busy($co) eq ""} { return 0 }
     Log $id state "interrupt: the coordinator stops the running command"
-    harness::isolate::kill $co "stopped by the coordinator"
+    jcode::isolate::kill $co "stopped by the coordinator"
     return 1
 }
 
-proc harness::agent::End {id reason} { Finish $id capped $reason }
+proc jcode::agent::End {id reason} { Finish $id capped $reason }
 
-proc harness::agent::Finish {id state reason} {
+proc jcode::agent::Finish {id state reason} {
     variable A
     variable Iso
     variable Await
     set co [Co $id]
-    harness::isolate::kill $co
-    if {[info exists Iso($id)]} { harness::isolate::close $Iso($id); unset Iso($id) }
+    jcode::isolate::kill $co
+    if {[info exists Iso($id)]} { jcode::isolate::close $Iso($id); unset Iso($id) }
     set Await($id) 0
     dict set A($id) state $state
     dict set A($id) reason $reason
     dict set A($id) question ""
-    dict set A($id) updated [harness::u::now]
+    dict set A($id) updated [jcode::u::now]
     SaveMeta $id
     Log $id state "$state: $reason"
     # A coroutine cannot delete itself while it runs: the next event does.
@@ -374,11 +374,11 @@ proc harness::agent::Finish {id state reason} {
     }
 }
 
-proc harness::agent::SetState {id state {reason ""} {question ""}} {
+proc jcode::agent::SetState {id state {reason ""} {question ""}} {
     variable A
     # The idle time: from a stop of the loop (a question, a report, a
     # failure) to the next run.
-    set now [harness::u::now]
+    set now [jcode::u::now]
     if {$state ne "running" && [dict get $A($id) paused] == 0} {
         dict set A($id) paused $now
     } elseif {$state eq "running" && [dict get $A($id) paused] > 0} {
@@ -391,14 +391,14 @@ proc harness::agent::SetState {id state {reason ""} {question ""}} {
     dict set A($id) state $state
     dict set A($id) reason $reason
     dict set A($id) question $question
-    dict set A($id) updated [harness::u::now]
+    dict set A($id) updated [jcode::u::now]
     SaveMeta $id
     Notify $id
 }
 
 # Calls each waiter of the agent: the long polls of `wait` and of the web
 # page.
-proc harness::agent::Notify {id} {
+proc jcode::agent::Notify {id} {
     variable Waiters
     if {![info exists Waiters($id)]} return
     set ws $Waiters($id)
@@ -406,12 +406,12 @@ proc harness::agent::Notify {id} {
     foreach w $ws { after 0 $w }
 }
 
-proc harness::agent::onChange {id cmd} {
+proc jcode::agent::onChange {id cmd} {
     variable Waiters
     lappend Waiters($id) $cmd
 }
 
-proc harness::agent::dropWaiter {id cmd} {
+proc jcode::agent::dropWaiter {id cmd} {
     variable Waiters
     if {[info exists Waiters($id)]} {
         set Waiters($id) [lsearch -all -inline -exact -not $Waiters($id) $cmd]
@@ -419,29 +419,29 @@ proc harness::agent::dropWaiter {id cmd} {
 }
 
 # The tool uses of the last message when it is a reply of the model.
-proc harness::agent::LastUses {id} {
+proc jcode::agent::LastUses {id} {
     variable M
     if {[llength $M($id)] == 0} { return {} }
     set t [ztcl::json parse -typed [lindex $M($id) end]]
-    if {[harness::u::tval [harness::u::tget $t role]] ne "assistant"} { return {} }
+    if {[jcode::u::tval [jcode::u::tget $t role]] ne "assistant"} { return {} }
     set uses {}
-    foreach b [lindex [harness::u::tget $t content] 1] {
-        set u [harness::u::tget $b toolUse]
-        if {$u ne ""} { lappend uses [list [harness::u::tval [harness::u::tget $u toolUseId]] [harness::u::tval [harness::u::tget $u name]]] }
+    foreach b [lindex [jcode::u::tget $t content] 1] {
+        set u [jcode::u::tget $b toolUse]
+        if {$u ne ""} { lappend uses [list [jcode::u::tval [jcode::u::tget $u toolUseId]] [jcode::u::tval [jcode::u::tget $u name]]] }
     }
     return $uses
 }
 
-proc harness::agent::Result {useId ok text} {
-    set r [harness::u::jo toolUseId [harness::u::js $useId] content [harness::u::ja [harness::u::jo text [harness::u::js $text]]]]
-    if {!$ok} { set r [harness::u::jo toolUseId [harness::u::js $useId] content [harness::u::ja [harness::u::jo text [harness::u::js $text]]] status [harness::u::js error]] }
-    harness::u::jo toolResult $r
+proc jcode::agent::Result {useId ok text} {
+    set r [jcode::u::jo toolUseId [jcode::u::js $useId] content [jcode::u::ja [jcode::u::jo text [jcode::u::js $text]]]]
+    if {!$ok} { set r [jcode::u::jo toolUseId [jcode::u::js $useId] content [jcode::u::ja [jcode::u::jo text [jcode::u::js $text]]] status [jcode::u::js error]] }
+    jcode::u::jo toolResult $r
 }
 
 # Adds the next user message: the held tool results, an answer or a note
 # for each other open tool use, the texts that came while the agent ran,
 # and INPUT.
-proc harness::agent::AddUser {id input {why ""}} {
+proc jcode::agent::AddUser {id input {why ""}} {
     variable M
     variable P
     variable H
@@ -467,21 +467,21 @@ proc harness::agent::AddUser {id input {why ""}} {
         }
     }
     if {[info exists P($id)]} {
-        foreach t $P($id) { lappend blocks [harness::u::jo text [harness::u::js "A message of the coordinator: $t"]] }
+        foreach t $P($id) { lappend blocks [jcode::u::jo text [jcode::u::js "A message of the coordinator: $t"]] }
         set P($id) {}
     }
-    if {$input ne "" && !$answered} { lappend blocks [harness::u::jo text [harness::u::js $input]] }
+    if {$input ne "" && !$answered} { lappend blocks [jcode::u::jo text [jcode::u::js $input]] }
     if {[llength $blocks] == 0} return
     # Two user messages in a row are one message for the Converse API.
     if {[llength $M($id)] > 0} {
         set last [ztcl::json parse -typed [lindex $M($id) end]]
-        if {[harness::u::tval [harness::u::tget $last role]] eq "user"} {
-            set old [lmap b [lindex [harness::u::tget $last content] 1] { ztcl::json encode -typed $b }]
+        if {[jcode::u::tval [jcode::u::tget $last role]] eq "user"} {
+            set old [lmap b [lindex [jcode::u::tget $last content] 1] { ztcl::json encode -typed $b }]
             set blocks [concat $old $blocks]
             set M($id) [lrange $M($id) 0 end-1]
         }
     }
-    lappend M($id) [harness::u::jo role [harness::u::js user] content [harness::u::jl $blocks]]
+    lappend M($id) [jcode::u::jo role [jcode::u::js user] content [jcode::u::jl $blocks]]
     SaveMessages $id
 }
 
@@ -489,22 +489,22 @@ proc harness::agent::AddUser {id input {why ""}} {
 # a coroutine from the event loop inside such a catch ends the process.
 # So the loop has no catch around it. An error of the loop goes to
 # `bgerror`, and Reap ends each running agent whose loop is gone.
-proc harness::agent::Loop {id input {why ""}} {
+proc jcode::agent::Loop {id input {why ""}} {
     Run $id $input $why
 }
 
-proc harness::agent::Reap {msg} {
+proc jcode::agent::Reap {msg} {
     variable A
     foreach id [array names A] {
         if {[dict get $A($id) state] eq "running" && [llength [info commands [Co $id]]] == 0} {
-            Finish $id failed "fault: [harness::u::line $msg 300]"
+            Finish $id failed "fault: [jcode::u::line $msg 300]"
         }
     }
 }
 
 proc ::bgerror {msg} {
-    puts stderr "background error: [harness::u::line $msg 300]"
-    catch {harness::agent::Reap $msg}
+    puts stderr "background error: [jcode::u::line $msg 300]"
+    catch {jcode::agent::Reap $msg}
 }
 
 # A reply with no tool call: an empty reply, a tool call written as
@@ -512,7 +512,7 @@ proc ::bgerror {msg} {
 # maxNudges replies in a row; then its state is stalled. Gives 1 when
 # the loop goes on. An empty reply is not kept: the Converse API takes
 # no message with no content.
-proc harness::agent::Nudge {id r} {
+proc jcode::agent::Nudge {id r} {
     variable A
     variable M
     variable maxNudges
@@ -540,7 +540,7 @@ proc harness::agent::Nudge {id r} {
     return 1
 }
 
-proc harness::agent::Run {id input {why ""}} {
+proc jcode::agent::Run {id input {why ""}} {
     variable A
     variable M
     variable H
@@ -566,7 +566,7 @@ proc harness::agent::Run {id input {why ""}} {
                 return
             }
             set req [dict create system $system messages $M($id) \
-                tools [harness::tools::config [expr {[dict get $m run] ne "off"}] [dict keys [dict get $m checks]]] \
+                tools [jcode::tools::config [expr {[dict get $m run] ne "off"}] [dict keys [dict get $m checks]]] \
                 maxTokens [expr {min([dict get $m max_out] << $boost, max($outLimit, [dict get $m max_out]))}] turn [dict get $m turns] dir [Dir $id]]
             variable retries
             variable retryMs
@@ -574,7 +574,7 @@ proc harness::agent::Run {id input {why ""}} {
             for {set try 0} {1} {incr try} {
                 dict set req turn [dict get $A($id) turns]
                 set t0 [clock milliseconds]
-                set r [harness::provider::call [dict get $m model] $req]
+                set r [jcode::provider::call [dict get $m model] $req]
                 dict incr A($id) model_ms [expr {[clock milliseconds] - $t0}]
                 dict incr A($id) turns
                 if {[dict get $r ok] || $try >= $retries || ![Transient [dict get $r error]]} break
@@ -586,7 +586,7 @@ proc harness::agent::Run {id input {why ""}} {
             }
             if {![dict get $r ok]} {
                 Log $id error [dict get $r error]
-                SetState $id failed "the model call failed: [harness::u::line [dict get $r error] 160]. Send a text to try again"
+                SetState $id failed "the model call failed: [jcode::u::line [dict get $r error] 160]. Send a text to try again"
                 break
             }
             # The token cap counts each token of the call: the input, the
@@ -633,12 +633,12 @@ proc harness::agent::Run {id input {why ""}} {
                     set finished 1
                     continue
                 }
-                Log $id tool "$name [harness::u::line [ztcl::json encode -auto $in] 300]"
+                Log $id tool "$name [jcode::u::line [ztcl::json encode -auto $in] 300]"
                 set t1 [clock milliseconds]
                 if {$name eq "run" && [dict get $A($id) run] eq "off"} {
                     set t [dict create ok 0 text "error: the run tool is off for this agent"]
                 } else {
-                    set t [harness::tools::call [dict get $A($id) dir] $Iso($id) $name $in [dict get $A($id) checks]]
+                    set t [jcode::tools::call [dict get $A($id) dir] $Iso($id) $name $in [dict get $A($id) checks]]
                 }
                 dict incr A($id) tool_ms [expr {[clock milliseconds] - $t1}]
                 SaveMeta $id

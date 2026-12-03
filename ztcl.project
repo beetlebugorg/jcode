@@ -1,0 +1,13 @@
+# The project file of jcode. ztcl reads it with no command run.
+# `ztcl run` starts the program, and `ztcl build` makes build/jcode: one
+# file with the Tcl runtime, lib/, and the web page of web/.
+format   1
+kind     tool
+name     jcode
+version  0.1.0
+tcl      9.1
+main     main.tcl
+files    {lib web}
+allow    {file channels exec env socket clock event thread meter vm}
+tests    tests/unit
+requires {}

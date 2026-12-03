@@ -1,6 +1,6 @@
 # Agent instructions
 
-roost is an agent harness in Tcl for ztcl. A daemon runs coding agents in the background. A coordinator, a person or an AI session, talks to them with a command line, a terminal client, a window client (ztk), or a web page with a passkey sign-in.
+jcode is an agent harness in Tcl for ztcl. A daemon runs coding agents in the background. A coordinator, a person or an AI session, talks to them with a command line, a terminal client, a window client (ztk), or a web page with a passkey sign-in.
 
 Read [WRITING.md](WRITING.md) before you write code comments, commits, or PRs. Read [PROCESS.md](PROCESS.md) for the work model. Read [docs/dev/design.md](docs/dev/design.md) before you change the daemon, the isolation, or the sign-in.
 
@@ -12,10 +12,14 @@ Use ztcl 1.0.0-beta.7 or later. The tests need no network and no AWS account.
 
 | Command | What it does |
 |---|---|
-| `tools/test.sh` | Runs each test with the fake provider. `ZTCL` names the runner, `ZTK` the ztk runner for the window client, and `LIVE=1` adds one call of Bedrock. |
+| `ztcl build` | Builds the program `build/jcode` from `ztcl.project`. |
+| `ztcl test` | Runs the tests of `tests/unit/`, which need no capability. |
+| `tools/test.sh` | Runs `ztcl test`, then each other test with the fake provider. `ZTCL` names the runner, `ZTK` the ztk runner for the window client, and `LIVE=1` adds one call of Bedrock. |
 | `tools/test.sh tests/agent.test` | Runs one test file. |
 | `node tests/browser.mjs CHROMIUM ZTCL` | Tests the web page in headless Chromium, with a virtual passkey. |
-| `bin/run serve` | Runs the daemon. |
+| `bin/jcode serve` | Runs the daemon. |
+| `ztcl --allow file,channels,exec,clock,event --tclsh tools/doc-examples.tcl build/jcode TMP docs/reference/commands/*.md` | Runs the examples of the command reference. |
+| `node tools/shots.mjs CHROMIUM ZTCL docs/images` | Makes the pictures of the docs. The repository has no binary file. |
 | `flight-manual build -strict _site` | Builds the docs site from `site.fm` and `docs/`. `.github/workflows/docs.yml` has the version of Flight Manual. |
 
 ## Rules

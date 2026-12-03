@@ -1,18 +1,26 @@
-# The docs site of roost, built by Flight Manual:
+# The docs site of jcode, built by Flight Manual:
 #
+#   node tools/shots.mjs CHROMIUM ZTCL docs/images   # the pictures
 #   flight-manual build -strict _site
 format  1
-title   roost
-url     https://beetlebug.org/roost/
-description {roost runs coding agents in the background, in a sandbox, for a coordinator.}
-summary {roost is an agent harness in Tcl on ztcl. A daemon runs coding agents in the background, each in one work folder at an isolation level. A coordinator talks to them with a command line, a terminal client, a window client, or a web page with a passkey sign-in.}
-repo    https://github.com/beetlebugorg/roost
+title   jcode
+url     https://beetlebug.org/jcode/
+description {jcode runs coding agents in the background, each in a sandbox, for a coordinator.}
+summary {jcode is an agent harness in Tcl on ztcl. A daemon runs coding agents in the background, each in one work folder at an isolation level. A coordinator talks to them with a command line, a terminal client, a window client, or a web page with a passkey sign-in.}
+repo    https://github.com/beetlebugorg/jcode
+style   beetlebug
+logo    brand/mark.svg
+icons   {brand/mark.svg}
 assets  {docs/images images}
+panel   1
+groups  {Guides Reference}
+parts   labels
 pages {
     group Start
-    docs/README.md                 ""    "roost"
+    docs/README.md                 ""    "jcode"
     docs/install.md
     docs/how-it-works.md
+    docs/platforms.md
     group Guides
     docs/guides/first-agent.md
     docs/guides/several-agents.md
@@ -22,6 +30,22 @@ pages {
     docs/guides/cost.md
     group Reference
     docs/reference/commands.md
+    group Reference/Commands
+    docs/reference/commands/serve.md
+    docs/reference/commands/start.md
+    docs/reference/commands/list.md
+    docs/reference/commands/wait.md
+    docs/reference/commands/ask.md
+    docs/reference/commands/send.md
+    docs/reference/commands/read.md
+    docs/reference/commands/tail.md
+    docs/reference/commands/interrupt.md
+    docs/reference/commands/stop.md
+    docs/reference/commands/cost.md
+    docs/reference/commands/diff.md
+    docs/reference/commands/tui.md
+    docs/reference/commands/gui.md
+    group Reference/More
     docs/reference/tools.md
     docs/reference/states.md
     docs/reference/isolation.md

@@ -37,6 +37,10 @@ jobs:
           git fetch -q --depth 1 https://github.com/beetlebugorg/flight-manual "$FLIGHT_MANUAL_COMMIT"
           git checkout -q FETCH_HEAD
           ztcl build
+      - name: Make the pictures
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          TMPDIR="$RUNNER_TEMP/shots" node tools/shots.mjs "$(command -v google-chrome)" "$(command -v ztcl)" docs/images
       - name: Build the site
         run: '"$RUNNER_TEMP/fm/build/flight-manual" build -strict _site'
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3

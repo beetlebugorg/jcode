@@ -27,7 +27,7 @@
 # back to a weaker level. `run` must run in a coroutine: it yields until
 # the command ends, and gives {code CODE output TEXT}.
 
-namespace eval harness::isolate {
+namespace eval jcode::isolate {
     variable levels {none process vm}
     variable outMax 60000
     variable seq 0
@@ -43,7 +43,7 @@ namespace eval harness::isolate {
 }
 
 # The reason that LEVEL is absent on this host, or "" when it is there.
-proc harness::isolate::check {level} {
+proc jcode::isolate::check {level} {
     variable levels
     variable vmImage
     if {$level ni $levels} { return "no isolation level \"$level\": use one of [join $levels {, }]" }
@@ -77,7 +77,7 @@ proc harness::isolate::check {level} {
 # state for the output of a command; the level process needs it to see
 # the output while the command runs), idle (s with no output before a
 # kill, 0 for none), and limit (s of one command, 0 for none).
-proc harness::isolate::open {level dir net mode {opts {}}} {
+proc jcode::isolate::open {level dir net mode {opts {}}} {
     variable seq
     set why [check $level]
     if {$why ne ""} { error $why }
@@ -87,7 +87,7 @@ proc harness::isolate::open {level dir net mode {opts {}}} {
     # folder (git reads its config there). /tmp is not writable: TMPDIR
     # names a folder of the scratch folder.
     if {$level eq "process"} {
-        set home $::harness::provider::home
+        set home $::jcode::provider::home
         if {$home ne "" && ![dict exists $h env HOME]} { dict set h env HOME $home }
         if {[dict get $h scratch] ne "" && ![dict exists $h env TMPDIR]} {
             set tmp [file join [dict get $h scratch] tmp]
@@ -102,7 +102,7 @@ proc harness::isolate::open {level dir net mode {opts {}}} {
     return $h
 }
 
-proc harness::isolate::NewThread {h} {
+proc jcode::isolate::NewThread {h} {
     set caps {exec channels file}
     if {[dict get $h net]} { lappend caps socket }
     set write [list [dict get $h dir] {*}[dict get $h write]]
@@ -116,7 +116,7 @@ proc harness::isolate::NewThread {h} {
 }
 
 # 1 when thread::create has the option -memory (after ztcl 1.0.0-beta.7).
-proc harness::isolate::MemOk {} {
+proc jcode::isolate::MemOk {} {
     variable memOk
     if {![info exists memOk]} {
         set memOk [expr {![catch {thread::release [thread::create -memory 100000000 {}]}]}]
@@ -124,7 +124,7 @@ proc harness::isolate::MemOk {} {
     return $memOk
 }
 
-proc harness::isolate::close {h} {
+proc jcode::isolate::close {h} {
     variable T
     set k [dict get $h key]
     if {[info exists T($k)]} {
@@ -133,7 +133,7 @@ proc harness::isolate::close {h} {
     }
 }
 
-proc harness::isolate::argv {h command dir {marker sh}} {
+proc jcode::isolate::argv {h command dir {marker sh}} {
     variable vmPre
     set mode [dict get $h mode]
     set sh /bin/sh
@@ -178,12 +178,12 @@ proc harness::isolate::argv {h command dir {marker sh}} {
 # Runs COMMAND. Must run in a coroutine; it yields until the end. It
 # gives an error as the code 126 and its text: no `catch` of ztcl may
 # span a `yield` (see docs/dev/design.md), so this proc never throws.
-proc harness::isolate::run {h command} {
+proc jcode::isolate::run {h command} {
     variable outMax
     variable seq
     set level [dict get $h level]
     set dir [expr {$level eq "vm" ? "/mnt/share" : [dict get $h dir]}]
-    set marker harness-run-[pid]-[incr seq]
+    set marker jcode-run-[pid]-[incr seq]
     if {[catch {argv $h $command $dir $marker} cmd]} {
         return [dict create code 126 output "error: $cmd"]
     }
@@ -228,7 +228,7 @@ proc harness::isolate::run {h command} {
 # The state of the command of a coroutine: busy(CO) is {kind channel
 # extra}, Seen(CO) the time of the last output, Start(CO) its start, and
 # Why(CO) the reason of a kill. A watch runs each second.
-proc harness::isolate::Begin {kind w extra h} {
+proc jcode::isolate::Begin {kind w extra h} {
     variable Seen
     variable Start
     variable Why
@@ -238,10 +238,10 @@ proc harness::isolate::Begin {kind w extra h} {
     set Seen($co) [clock milliseconds]
     set Start($co) $Seen($co)
     unset -nocomplain Why($co)
-    set Watch($co) [after 1000 [list harness::isolate::Watch $co [dict get $h idle] [dict get $h limit]]]
+    set Watch($co) [after 1000 [list jcode::isolate::Watch $co [dict get $h idle] [dict get $h limit]]]
 }
 
-proc harness::isolate::Done {} {
+proc jcode::isolate::Done {} {
     variable Seen
     variable Start
     variable Watch
@@ -255,7 +255,7 @@ proc harness::isolate::Done {} {
     return $why
 }
 
-proc harness::isolate::Watch {co idle limit} {
+proc jcode::isolate::Watch {co idle limit} {
     variable Seen
     variable Start
     variable Watch
@@ -264,8 +264,8 @@ proc harness::isolate::Watch {co idle limit} {
     lassign $busy($co) kind w
     if {$kind eq "file"} {
         # The output file of a process thread: a new size is new output.
-        if {![catch {file size $w} n] && (![info exists ::harness::isolate::Size($co)] || $n != $::harness::isolate::Size($co))} {
-            set ::harness::isolate::Size($co) $n
+        if {![catch {file size $w} n] && (![info exists ::jcode::isolate::Size($co)] || $n != $::jcode::isolate::Size($co))} {
+            set ::jcode::isolate::Size($co) $n
             set Seen($co) [clock milliseconds]
         }
     }
@@ -278,13 +278,13 @@ proc harness::isolate::Watch {co idle limit} {
         kill $co "stopped: the command ran for $limit s (the time limit)"
         return
     }
-    set Watch($co) [after 1000 [list harness::isolate::Watch $co $idle $limit]]
+    set Watch($co) [after 1000 [list jcode::isolate::Watch $co $idle $limit]]
 }
 
 # Runs a program of the daemon itself (the aws program, getent) with the
 # output on a channel, and yields until its end, at most LIMIT seconds.
 # A stop of the agent kills it by its process ids.
-proc harness::isolate::program {cmd {limit 600}} {
+proc jcode::isolate::program {cmd {limit 600}} {
     Pipe $cmd prog "" [dict create idle 0 limit $limit]
 }
 
@@ -292,7 +292,7 @@ proc harness::isolate::program {cmd {limit 600}} {
 # the output on a channel, and yields until its end. KIND is host (a
 # command of an agent, with the marker EXTRA), vm (the guest EXTRA), or
 # prog (a program of the daemon). H has idle and limit.
-proc harness::isolate::Pipe {cmd kind extra h} {
+proc jcode::isolate::Pipe {cmd kind extra h} {
     variable Seen
     if {[catch {::open |$cmd r} ch]} {
         return [dict create code 127 output "error: $ch"]
@@ -309,7 +309,7 @@ proc harness::isolate::Pipe {cmd kind extra h} {
             unset Gone($co)
             catch {fconfigure $ch -blocking 0; ::close $ch}
             set why [Done]
-            return [dict create code 137 output [harness::u::utf8 [string trimleft "[string trimright $out \n]\n$why" \n]]]
+            return [dict create code 137 output [jcode::u::utf8 [string trimleft "[string trimright $out \n]\n$why" \n]]]
         }
         set got [read $ch]
         if {$got ne ""} { set Seen($co) [clock milliseconds] }
@@ -322,22 +322,22 @@ proc harness::isolate::Pipe {cmd kind extra h} {
     if {[catch {::close $ch} e o]} {
         set ec [dict get $o -errorcode]
         set code [expr {[lindex $ec 0] eq "CHILDSTATUS" ? [lindex $ec 2] : 1}]
-        set why0 [expr {[info exists ::harness::isolate::Why([info coroutine])]}]
+        set why0 [expr {[info exists ::jcode::isolate::Why([info coroutine])]}]
         if {[lindex $ec 0] ni {CHILDSTATUS NONE} && !$why0} { append out "\n$e" }
     }
     set why [Done]
     if {$why ne ""} { set out [string trimleft "[string trimright $out \n]\n$why" \n]; set code 137 }
-    dict create code $code output [harness::u::utf8 $out]
+    dict create code $code output [jcode::u::utf8 $out]
 }
 
 # Sends the command to the process thread and yields until its answer.
 # The output goes to a file of the scratch folder, so that the watch sees
 # it grow.
-proc harness::isolate::Thread {h cmd marker} {
+proc jcode::isolate::Thread {h cmd marker} {
     variable seq
     variable T
     set t $T([dict get $h key])
-    set var ::harness::isolate::res[incr seq]
+    set var ::jcode::isolate::res[incr seq]
     set out ""
     if {[dict get $h scratch] ne ""} { set out [file join [dict get $h scratch] $marker.out] }
     set script [list apply {{cmd out} {
@@ -365,18 +365,18 @@ proc harness::isolate::Thread {h cmd marker} {
     Begin [expr {$out eq "" ? "thread" : "file"}] [expr {$out eq "" ? $marker : $out}] $marker $h
     yield
     set why [Done]
-    unset -nocomplain ::harness::isolate::Size($co)
+    unset -nocomplain ::jcode::isolate::Size($co)
     set r [set $var]
     unset $var
-    set text [harness::u::utf8 [lindex $r 1]]
+    set text [jcode::u::utf8 [lindex $r 1]]
     set code [lindex $r 0]
     if {$why ne ""} { set text [string trimleft "[string trimright $text \n]\n$why" \n]; set code 137 }
     dict create code $code output $text
 }
 
 # Notes what the current coroutine waits on, so that a stop can end it.
-proc harness::isolate::Running {what} {
-    set ::harness::isolate::busy([info coroutine]) $what
+proc jcode::isolate::Running {what} {
+    set ::jcode::isolate::busy([info coroutine]) $what
 }
 
 # Ends the work that the coroutine CO waits on, with WHY as the note of
@@ -385,7 +385,7 @@ proc harness::isolate::Running {what} {
 # of a thread is in another PID namespace, but /proc of the host shows
 # it with its host ids. The coroutine goes on when its channel or its
 # thread answers.
-proc harness::isolate::kill {co {why ""}} {
+proc jcode::isolate::kill {co {why ""}} {
     variable busy
     variable Why
     if {![info exists busy($co)] || $busy($co) eq ""} return
@@ -406,14 +406,14 @@ proc harness::isolate::kill {co {why ""}} {
             set Gone($co) 1
             catch {ztcl::vm delete $extra}
             catch {fileevent $w readable {}}
-            after 0 [list harness::isolate::Wake $co $w]
+            after 0 [list jcode::isolate::Wake $co $w]
         }
     }
 }
 
 # Resumes the coroutine CO of a killed guest, or closes its channel W
 # when the coroutine is gone.
-proc harness::isolate::Wake {co w} {
+proc jcode::isolate::Wake {co w} {
     if {[llength [info commands $co]]} { catch {$co}; return }
     variable Gone
     unset -nocomplain Gone($co)
@@ -421,7 +421,7 @@ proc harness::isolate::Wake {co w} {
 }
 
 # The process groups of the processes whose command line has MARKER.
-proc harness::isolate::Groups {marker} {
+proc jcode::isolate::Groups {marker} {
     # Never the group of the daemon: with no setsid, a command stays in it.
     set own 0
     catch {

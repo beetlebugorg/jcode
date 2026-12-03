@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: MIT
+#
+# The CBOR reader of the passkey sign-in, with no capability (ztcl test).
+# A fuzz test: each input that is cut short or has changed bytes gives a
+# value or an error, never a fault. The changes come from a fixed seed,
+# so each run tests the same inputs.
+
+source [file join [file dirname [info script]] .. .. lib cbor.tcl]
+
+# A small generator of numbers (a linear congruential one), with a seed.
+set ::seed 20261203
+proc rnd {n} {
+    set ::seed [expr {(1103515245 * $::seed + 12345) % 2147483648}]
+    expr {$::seed % $n}
+}
+
+# A value like the attestation object of a browser.
+set ::sample [list m [list {t fmt} {t none} {t attStmt} {m {}} {t authData} \
+    [list b [string repeat \xaa 37]] {i -7} [list a [list {i 1} {i -1} {s true} {t é}]]]]
+set ::bytes [jcode::cbor::encode $::sample]
+
+test cbor-1 {a value goes through the writer and the reader unchanged} -body {
+    expr {[jcode::cbor::decode $::bytes] eq $::sample}
+} -result 1
+
+test cbor-2 {the reader refuses a float, a tag, an indefinite length, and a nesting past 16} -body {
+    list [catch {jcode::cbor::decode \xf9\x00\x00} a] $a [catch {jcode::cbor::decode \xc1\x01} b] $b \
+        [catch {jcode::cbor::decode \x9f\xff} c] $c [catch {jcode::cbor::decode [string repeat \x81 20]\x01} d] $d
+} -result {1 {CBOR: no simple value or float 25} 1 {CBOR: a tag} 1 {CBOR: an indefinite length} 1 {CBOR: too deep}}
+
+test cbor-3 {each cut of the input is an error} -body {
+    set bad 0
+    for {set n 0} {$n < [string length $::bytes]} {incr n} {
+        if {![catch {jcode::cbor::decode [string range $::bytes 0 [expr {$n - 1}]]}]} { incr bad }
+    }
+    set bad
+} -result 0
+
+test cbor-4 {2000 inputs with changed bytes give a value or an error} -body {
+    set faults {}
+    for {set k 0} {$k < 2000} {incr k} {
+        set b $::bytes
+        for {set j [expr {1 + [rnd 4]}]} {$j > 0} {incr j -1} {
+            set i [rnd [string length $b]]
+            set b [string replace $b $i $i [format %c [rnd 256]]]
+        }
+        if {[catch {jcode::cbor::decode $b} e o] && ![string match CBOR:* $e] && ![string match *unexpected* $e]} {
+            lappend faults $e
+        }
+    }
+    lrange $faults 0 2
+} -result {}
+
+test cbor-5 {a length of 2^64 - 1 is an error, with no allocation} -body {
+    list [catch {jcode::cbor::decode \x5b\xff\xff\xff\xff\xff\xff\xff\xff} a] $a \
+        [catch {jcode::cbor::decode \x9b\xff\xff\xff\xff\xff\xff\xff\xff} b] $b
+} -result {1 {CBOR: the end of the data} 1 {CBOR: the end of the data}}

@@ -30,13 +30,13 @@ while {[string match --* [lindex $argv 0]]} {
     switch -- [lindex $argv 0] {
         --tmp { set ::tmpBase [lindex $argv 1]; set argv [lrange $argv 2 end] }
         --live { set ::have(live) 1; set argv [lrange $argv 1 end] }
-        --home { set harness::provider::home [lindex $argv 1]; set argv [lrange $argv 2 end] }
+        --home { set jcode::provider::home [lindex $argv 1]; set argv [lrange $argv 2 end] }
         --ztcl { set ::ztcl [lindex $argv 1]; set argv [lrange $argv 2 end] }
         --ztk { set ::ztk [lindex $argv 1]; set ::have(ztk) [expr {$::ztk ne ""}]; set argv [lrange $argv 2 end] }
         default { puts stderr "unknown option [lindex $argv 0]"; exit 2 }
     }
 }
-set ::tmpRoot [file join $::tmpBase harness-tests-[pid]]
+set ::tmpRoot [file join $::tmpBase jcode-tests-[pid]]
 file mkdir $::tmpRoot
 
 # A new empty folder for a test.

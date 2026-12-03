@@ -1,8 +1,8 @@
 # Contributing
 
-A contribution to roost starts in GitHub Discussions.
+A contribution to jcode starts in GitHub Discussions.
 
-1. Start a [Discussion](https://github.com/beetlebugorg/roost/discussions). For a bug, give the steps, what roost does, and what you expect. For an idea, give the use that you have for it.
+1. Start a [Discussion](https://github.com/beetlebugorg/jcode/discussions). For a bug, give the steps, what jcode does, and what you expect. For an idea, give the use that you have for it.
 2. A maintainer reads the Discussion and asks questions there. When the work is clear, the maintainer makes an issue from it.
 3. An AI agent of the project does the work of the issue: the code, the tests, the docs, and the pull request. A maintainer reviews the pull request and merges it.
 

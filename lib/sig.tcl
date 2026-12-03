@@ -2,9 +2,9 @@
 #
 # The two primitives of the passkey check, behind one small interface:
 #
-#   harness::sig::sha256 BYTES          the SHA-256 of BYTES, 32 bytes
-#   harness::sig::verify ALG PUB MSG SIG 1 when SIG is a valid signature
-#   harness::sig::missing               "" or the reason of a refusal
+#   jcode::sig::sha256 BYTES          the SHA-256 of BYTES, 32 bytes
+#   jcode::sig::verify ALG PUB MSG SIG 1 when SIG is a valid signature
+#   jcode::sig::missing               "" or the reason of a refusal
 #
 # This file has no algorithm of its own.
 #
@@ -18,11 +18,11 @@
 # for a script. It takes only bytes that are valid UTF-8, such as the
 # client data of WebAuthn (JSON text) and an RP id.
 
-namespace eval harness::sig {
+namespace eval jcode::sig {
     variable crypto [expr {![catch {package require ztcl::crypto}]}]
 }
 
-proc harness::sig::missing {} {
+proc jcode::sig::missing {} {
     variable crypto
     if {!$crypto} {
         return "this ztcl has no command that checks a signature: it needs `ztcl::crypto verify` (Ed25519 and ECDSA P-256)"
@@ -33,18 +33,18 @@ proc harness::sig::missing {} {
     return ""
 }
 
-proc harness::sig::sha256 {bytes} {
+proc jcode::sig::sha256 {bytes} {
     if {[llength [info commands ::ztcl::meter]] == 0} { error "no SHA-256: the daemon needs the capability meter" }
     set text [encoding convertfrom utf-8 $bytes]
     if {[encoding convertto utf-8 $text] ne $bytes} { error "SHA-256 here takes only valid UTF-8" }
-    if {"harness-sha" ni [ztcl::meter list]} { ztcl::meter create harness-sha }
-    set rec [ztcl::meter record harness-sha -script $text]
+    if {"jcode-sha" ni [ztcl::meter list]} { ztcl::meter create jcode-sha }
+    set rec [ztcl::meter record jcode-sha -script $text]
     binary decode hex [ztcl::json get $rec script_sha256]
 }
 
 # ALG is the COSE number: -7 (ES256: PUB is the SEC 1 point, SIG is DER)
 # or -8 (EdDSA: PUB is the Ed25519 key of 32 bytes).
-proc harness::sig::verify {alg pub msg sig} {
+proc jcode::sig::verify {alg pub msg sig} {
     variable crypto
     if {!$crypto} { return 0 }
     switch -- $alg {

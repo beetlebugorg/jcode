@@ -4,31 +4,31 @@
 # only when `check` finds the level. The test of the level vm checks
 # that a start fails with the reason when the host has no guest image.
 
-set ::have(process) [expr {$::have(linux) && [harness::isolate::check process] eq ""}]
-set ::have(noVm) [expr {[harness::isolate::check vm] ne ""}]
+set ::have(process) [expr {$::have(linux) && [jcode::isolate::check process] eq ""}]
+set ::have(noVm) [expr {[jcode::isolate::check vm] ne ""}]
 set ::have(vm) [expr {!$::have(noVm)}]
 
 proc runIn {h cmd} {
     set ::isoDone ""
-    coroutine isoco apply {{h cmd} { set ::isoDone [harness::isolate::run $h $cmd] }} $h $cmd
+    coroutine isoco apply {{h cmd} { set ::isoDone [jcode::isolate::run $h $cmd] }} $h $cmd
     waitFor {expr {$::isoDone ne ""}} 60000
     list [dict get $::isoDone code] [string trim [dict get $::isoDone output]]
 }
 
 set w [tmpdir iso]
 set out [tmpdir iso-out]
-set wroot [harness::paths::root $w]
+set wroot [jcode::paths::root $w]
 
 test isolate-1 {the level none writes outside the work folder: it is no sandbox} -body {
-    set h [harness::isolate::open none $wroot 0 all]
+    set h [jcode::isolate::open none $wroot 0 all]
     runIn $h "echo x > [list $out/none.txt]; cat [list $out/none.txt]"
 } -result {0 x}
 
 test isolate-2 {process: a write in the work folder works, and a write outside fails} -constraints process -body {
-    set h [harness::isolate::open process $wroot 0 all]
+    set h [jcode::isolate::open process $wroot 0 all]
     set a [runIn $h "echo in > in.txt && cat in.txt"]
     set b [runIn $h "echo x > [list $out/p.txt]"]
-    harness::isolate::close $h
+    jcode::isolate::close $h
     list $a [expr {[lindex $b 0] != 0}] [string match {*Permission denied*} [lindex $b 1]] [file exists $out/p.txt]
 } -result {{0 in} 1 1 0}
 
@@ -38,28 +38,28 @@ set ::lport [lindex [fconfigure $::lsock -sockname] 2]
 set ::nettest "exec 3<>/dev/tcp/127.0.0.1/$::lport && echo connected"
 
 test isolate-3 {process: with the network off, a TCP connection fails} -constraints process -body {
-    set h [harness::isolate::open process $wroot 0 all]
+    set h [jcode::isolate::open process $wroot 0 all]
     set r [runIn $h [list bash -c $::nettest]]
-    harness::isolate::close $h
+    jcode::isolate::close $h
     list [expr {[lindex $r 0] != 0}] [string match *connected* [lindex $r 1]]
 } -result {1 0}
 
 test isolate-4 {process: a program past the memory limit ends} -constraints process -body {
-    set h [harness::isolate::open process $wroot 0 all]
+    set h [jcode::isolate::open process $wroot 0 all]
     set r [runIn $h {python3 -c "b = bytearray(700 * 1024 * 1024); print('alloc ok')"}]
-    harness::isolate::close $h
+    jcode::isolate::close $h
     list [lindex $r 0] [string match {*alloc ok*} [lindex $r 1]]
 } -result {137 0}
 
 test isolate-5 {process: an allow list still holds in the sandbox} -constraints process -body {
-    set h [harness::isolate::open process $wroot 0 {ls}]
+    set h [jcode::isolate::open process $wroot 0 {ls}]
     set r [runIn $h "rm -rf ."]
-    harness::isolate::close $h
+    jcode::isolate::close $h
     set r
 } -result {126 {error: the run tool of this agent allows only: ls}}
 
 test isolate-6 {vm: with no guest image the open fails with the reason, and names no weaker level} -constraints noVm -body {
-    list [catch {harness::isolate::open vm $wroot 0 all} e] [regexp {image|capability|ztcl::vm} $e]
+    list [catch {jcode::isolate::open vm $wroot 0 all} e] [regexp {image|capability|ztcl::vm} $e]
 } -result {1 1}
 
 proc kvmGuests {} {
@@ -71,46 +71,46 @@ proc kvmGuests {} {
 }
 
 test isolate-8 {vm: the work folder is shared, the root is read-only, and no host folder is there} -constraints vm -body {
-    set h [harness::isolate::open vm $wroot 0 all]
-    list [runIn $h "echo vm > v.txt; cat v.txt"] [harness::u::slurp $w/v.txt] [lindex [runIn $h "echo x > /etc/x"] 0] \
+    set h [jcode::isolate::open vm $wroot 0 all]
+    list [runIn $h "echo vm > v.txt; cat v.txt"] [jcode::u::slurp $w/v.txt] [lindex [runIn $h "echo x > /etc/x"] 0] \
         [lindex [runIn $h "ls [list $out]"] 0]
 } -result {{0 vm} {vm
 } 1 1}
 
 test isolate-9 {vm: with the network off, DNS and TCP fail} -constraints vm -body {
-    set h [harness::isolate::open vm $wroot 0 all]
+    set h [jcode::isolate::open vm $wroot 0 all]
     runIn $h {nslookup example.com >/dev/null 2>&1; echo dns=$?; wget -T 3 -q -O- http://1.1.1.1 >/dev/null 2>&1; echo tcp=$?}
 } -result {0 {dns=1
 tcp=1}}
 
 test isolate-10 {vm: the memory of the guest holds a large write to its RAM} -constraints vm -body {
-    set old $harness::isolate::vmMemory
-    set harness::isolate::vmMemory 128
-    set h [harness::isolate::open vm $wroot 0 all]
+    set old $jcode::isolate::vmMemory
+    set jcode::isolate::vmMemory 128
+    set h [jcode::isolate::open vm $wroot 0 all]
     set r [runIn $h {dd if=/dev/zero of=/tmp/big bs=1M count=300 2>/dev/null; du -m /tmp/big | cut -f1}]
-    set harness::isolate::vmMemory $old
+    set jcode::isolate::vmMemory $old
     expr {[lindex $r 1] < 128}
 } -result 1
 
 test isolate-11 {vm: a stop ends the guest} -constraints vm -body {
-    set h [harness::isolate::open vm $wroot 0 all]
+    set h [jcode::isolate::open vm $wroot 0 all]
     set ::isoDone ""
-    coroutine isoco2 apply {{h} { set ::isoDone [harness::isolate::run $h {sleep 30}] }} $h
+    coroutine isoco2 apply {{h} { set ::isoDone [jcode::isolate::run $h {sleep 30}] }} $h
     waitFor {expr {[kvmGuests] > 0}} 10000
     set before [kvmGuests]
-    harness::isolate::kill ::isoco2
+    jcode::isolate::kill ::isoco2
     rename isoco2 {}
     waitFor {expr {[kvmGuests] == 0}} 10000
     list [expr {$before > 0}] [kvmGuests]
 } -result {1 0}
 
 test isolate-12 {vm: the allow list holds in the guest} -constraints vm -body {
-    set h [harness::isolate::open vm $wroot 0 {ls echo}]
+    set h [jcode::isolate::open vm $wroot 0 {ls echo}]
     list [runIn $h "echo a; rm -rf ."] [runIn $h "cat v.txt"]
 } -result {{0 {a; rm -rf .}} {126 {error: the run tool of this agent allows only: ls echo}}}
 
 test isolate-20 {vm: a script with #!/bin/sh runs, a child shell has the applets, and --env holds} -constraints vm -body {
-    set h [harness::isolate::open vm $wroot 0 all [dict create env {GREETING hi}]]
+    set h [jcode::isolate::open vm $wroot 0 all [dict create env {GREETING hi}]]
     list [runIn $h {printf '#!/bin/sh\necho "$GREETING"; dirname /a/b; sh -c "echo x | tr x y"\n' > t.sh; chmod +x t.sh; ./t.sh; rm t.sh}] \
         [runIn $h {command -v awk; echo "$GREETING"}]
 } -result {{0 {hi
@@ -119,19 +119,19 @@ y}} {0 {/bin/awk
 hi}}}
 
 test isolate-21 {vm: a command with no output for the idle time ends} -constraints vm -body {
-    set h [harness::isolate::open vm $wroot 0 all {idle 2}]
+    set h [jcode::isolate::open vm $wroot 0 all {idle 2}]
     set r [runIn $h {echo a; sleep 40}]
     list [lindex $r 0] [string match "a*no output for 2 s*" [lindex $r 1]]
 } -result {137 1}
 
 test isolate-22 {vm: --mem sets the memory of the guest} -constraints vm -body {
-    set h [harness::isolate::open vm $wroot 0 all [dict create mem 268435456]]
+    set h [jcode::isolate::open vm $wroot 0 all [dict create mem 268435456]]
     set kb [lindex [runIn $h {head -1 /proc/meminfo | tr -s ' ' | cut -d' ' -f2}] 1]
     expr {$kb > 150000 && $kb <= 262144}
 } -result 1
 
 test isolate-7 {an unknown level is refused} -body {
-    harness::isolate::check cloud
+    jcode::isolate::check cloud
 } -result {no isolation level "cloud": use one of none, process, vm}
 
 close $::lsock
@@ -139,7 +139,7 @@ close $::lsock
 proc sleepers {n} { llength [lsearch -all [split [exec ps -eo args] \n] "sleep $n"] }
 
 test isolate-13 {none: a command with no output for the idle time ends, with its process group} -constraints setsid -body {
-    set h [harness::isolate::open none $wroot 0 all {idle 1}]
+    set h [jcode::isolate::open none $wroot 0 all {idle 1}]
     set r [runIn $h {echo a; sleep 57 & sleep 57; echo b}]
     after 300
     list [lindex $r 0] [lindex [split [lindex $r 1] \n] 0] [string match "*no output for 1 s*" [lindex $r 1]] [sleepers 57]
@@ -147,12 +147,12 @@ test isolate-13 {none: a command with no output for the idle time ends, with its
 
 test isolate-14 {process: the idle time sees the output of the thread, and ends the command and its children} -constraints process -body {
     set s [tmpdir iso-scratch]
-    set h [harness::isolate::open process $wroot 0 all [dict create scratch $s idle 2]]
+    set h [jcode::isolate::open process $wroot 0 all [dict create scratch $s idle 2]]
     set a [runIn $h {for i in 1 2 3; do echo $i; sleep 1; done; echo ok}]
     set b [runIn $h {sleep 58 & sleep 58}]
     after 300
     set r [list $a [lindex $b 0] [string match "*no output for 2 s*" [lindex $b 1]] [sleepers 58] [glob -nocomplain $s/*.out]]
-    harness::isolate::close $h
+    jcode::isolate::close $h
     set r
 } -result {{0 {1
 2
@@ -161,48 +161,48 @@ ok}} 137 1 0 {}}
 
 test isolate-15 {process: a kill with a reason (the interrupt) ends the command, and the next one runs} -constraints process -body {
     set s [tmpdir iso-scratch2]
-    set h [harness::isolate::open process $wroot 0 all [dict create scratch $s env {GREETING hi}]]
+    set h [jcode::isolate::open process $wroot 0 all [dict create scratch $s env {GREETING hi}]]
     set ::isoDone ""
-    coroutine isoco3 apply {{h} { set ::isoDone [harness::isolate::run $h {echo start; sleep 59}] }} $h
+    coroutine isoco3 apply {{h} { set ::isoDone [jcode::isolate::run $h {echo start; sleep 59}] }} $h
     after 800 {set ::x 1}; vwait ::x
-    harness::isolate::kill ::isoco3 "stopped by the coordinator"
+    jcode::isolate::kill ::isoco3 "stopped by the coordinator"
     waitFor {expr {$::isoDone ne ""}} 10000
     set r [list [dict get $::isoDone code] [string trim [dict get $::isoDone output]] [sleepers 59] [runIn $h {echo $GREETING}]]
-    harness::isolate::close $h
+    jcode::isolate::close $h
     set r
 } -result {137 {start
 stopped by the coordinator} 0 {0 hi}}
 
-set ::have(mem) [expr {$::have(process) && [harness::isolate::MemOk]}]
+set ::have(mem) [expr {$::have(process) && [jcode::isolate::MemOk]}]
 
 test isolate-16 {process: the memory of one agent} -constraints mem -body {
-    set h [harness::isolate::open process $wroot 0 all {mem 100000000}]
+    set h [jcode::isolate::open process $wroot 0 all {mem 100000000}]
     set r [runIn $h {python3 -c "x = bytearray(300*1024*1024); print(1)"; echo code=$?}]
-    harness::isolate::close $h
+    jcode::isolate::close $h
     string match "*code=137*" $r
 } -result 1
 
 test isolate-17 {a stop never kills the process group of the daemon} -constraints linux -body {
     # The marker is an argument of this process: as with a command that
     # stays in the group of the daemon.
-    set args [split [string trimright [harness::u::slurpAny /proc/self/cmdline] \0] \0]
+    set args [split [string trimright [jcode::u::slurpAny /proc/self/cmdline] \0] \0]
     set m [lindex $args [expr {[lsearch $args --tmp] + 1}]]
-    set st [harness::u::slurp /proc/self/stat]
+    set st [jcode::u::slurp /proc/self/stat]
     set own [lindex [string range $st [expr {[string last ")" $st] + 2}] end] 2]
-    expr {$own in [harness::isolate::Groups $m]}
+    expr {$own in [jcode::isolate::Groups $m]}
 } -result 0
 
 test isolate-18 {a message of the shell names "sh", not the marker of the command} -body {
-    set h [harness::isolate::open none $wroot 0 all]
+    set h [jcode::isolate::open none $wroot 0 all]
     runIn $h {./no-such-program}
 } -match glob -result {127 {sh: *no-such-program*}}
 
 test isolate-19 {process: TMPDIR is a writable folder of the scratch folder, and HOME is the home folder} -constraints process -body {
     set sc [tmpdir iso-scratch]
-    set h [harness::isolate::open process $wroot 0 all [dict create scratch $sc]]
+    set h [jcode::isolate::open process $wroot 0 all [dict create scratch $sc]]
     set r [runIn $h {d=$(mktemp -d) && echo ok > "$d/f" && cat "$d/f" && case "$d" in "$TMPDIR"/*) echo inside;; esac; echo "$HOME"}]
-    harness::isolate::close $h
+    jcode::isolate::close $h
     set lines [split [lindex $r 1] \n]
-    list [lindex $r 0] [lrange $lines 0 1] [expr {[lindex $lines 2] eq $::harness::provider::home && [lindex $lines 2] ne ""}]
+    list [lindex $r 0] [lrange $lines 0 1] [expr {[lindex $lines 2] eq $::jcode::provider::home && [lindex $lines 2] ne ""}]
 } -result {0 {ok inside} 1}
 

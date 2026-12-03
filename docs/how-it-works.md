@@ -2,7 +2,7 @@
 
 ## The daemon
 
-`bin/run serve` starts the daemon. It listens on 127.0.0.1 only, on port 7717 by default. It keeps its state in one folder, `~/.local/state/roost` by default ([The state folder](reference/state-folder.md)).
+`jcode serve` starts the daemon. It listens on 127.0.0.1 only, on port 7717 by default. It keeps its state in one folder, `~/.local/state/jcode` by default ([The state folder](reference/state-folder.md)).
 
 The daemon has one event loop. Each agent is a coroutine of the loop. A model call and a command of an agent do not block the loop, so many agents run at one time.
 
@@ -34,7 +34,7 @@ The file tools stay inside the work folder at each level. [Isolation](reference/
 The coordinator starts agents, reads their transcripts, answers their questions, and reads their reports. It uses one of the clients:
 
 - the [command line](reference/commands.md), for a script or an AI session;
-- the terminal client (`bin/run tui`) and the window client (`bin/run gui`) ([Clients](reference/clients.md));
+- the terminal client (`jcode tui`) and the window client (`jcode gui`) ([Clients](reference/clients.md));
 - the web page, with a passkey sign-in ([Sign in with a passkey](guides/passkey.md)).
 
 Next: [Run your first agent](guides/first-agent.md).

@@ -2,8 +2,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Start a Discussion
-    url: https://github.com/beetlebugorg/roost/discussions
+    url: https://github.com/beetlebugorg/jcode/discussions
     about: Report a bug or give an idea here. A maintainer makes an issue from it.
   - name: Report a security problem
-    url: https://github.com/beetlebugorg/roost/security/advisories/new
+    url: https://github.com/beetlebugorg/jcode/security/advisories/new
     about: Report a security problem in private.

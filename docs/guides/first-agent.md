@@ -2,19 +2,19 @@
 
 This guide starts the daemon, gives one agent a small task in a git repository, and reads the result. It takes about one minute and costs about one US cent.
 
-You need: roost and ztcl ([Install](../install.md)), AWS credentials for Bedrock, and Linux for the level `process`.
+You need: jcode and ztcl ([Install](../install.md)), AWS credentials for Bedrock, and Linux for the level `process`.
 
 ## 1. Start the daemon
 
 Run the daemon in the background, with its output in a log file:
 
 ```sh
-bin/run serve > roost.log 2>&1 &
-cat roost.log
+jcode serve > jcode.log 2>&1 &
+cat jcode.log
 ```
 
 ```
-roost 0.1.0: http://localhost:7717/ state /home/you/.local/state/roost
+jcode 0.1.0: http://localhost:7717/ state /home/you/.local/state/jcode
 one-time code for the first passkey: 78986f0ca2
 ```
 
@@ -43,7 +43,7 @@ printf 'Change hello.sh so that it takes a name as its first argument and prints
 ## 4. Start the agent
 
 ```sh
-bin/run start --dir hello --model us.amazon.ergo-1.0 --brief brief.md --isolation process --run all
+jcode start --dir hello --model us.amazon.ergo-1.0 --brief brief.md --isolation process --run all
 ```
 
 ```
@@ -55,8 +55,8 @@ a1
 ## 5. Wait and read
 
 ```sh
-bin/run wait a1 --timeout 300
-bin/run read a1
+jcode wait a1 --timeout 300
+jcode read a1
 ```
 
 ```
@@ -78,8 +78,8 @@ Each line is one entry of the transcript: its number, its kind, and its text, cu
 ## 6. See the changes and the cost
 
 ```sh
-bin/run diff a1
-bin/run cost a1
+jcode diff a1
+jcode cost a1
 ```
 
 ```
@@ -110,4 +110,4 @@ Open <http://localhost:7717/>. The page asks for the one-time code of step 1, an
 ## Next
 
 - [Run several agents on one repository](several-agents.md).
-- [Use roost from a coordinator session](coordinator.md).
+- [Use jcode from a coordinator session](coordinator.md).

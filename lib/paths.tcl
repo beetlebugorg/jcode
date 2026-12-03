@@ -14,11 +14,11 @@
 # process and vm, the programs of the agent cannot write outside the
 # work folder, but the link can be inside it.
 
-namespace eval harness::paths {}
+namespace eval jcode::paths {}
 
 # The real path of the absolute path ABS: each link followed, and each
 # "." and ".." removed. The last part need not exist.
-proc harness::paths::real {abs} {
+proc jcode::paths::real {abs} {
     set out {}
     set todo [lrange [file split $abs] 1 end]
     set links 0
@@ -44,18 +44,18 @@ proc harness::paths::real {abs} {
 }
 
 # The real path of the work folder, or an error when it is not a folder.
-proc harness::paths::root {dir} {
+proc jcode::paths::root {dir} {
     set p [real [file normalize $dir]]
     if {![file isdirectory $p]} { error "no folder $dir" }
     return $p
 }
 
-proc harness::paths::Inside {root p} {
+proc jcode::paths::Inside {root p} {
     expr {$p eq $root || [string first "$root/" $p] == 0}
 }
 
 # The real path of REL in ROOT, or the error "outside the work folder".
-proc harness::paths::resolve {root rel} {
+proc jcode::paths::resolve {root rel} {
     if {[string first \x00 $rel] >= 0} { error "bad path: a NUL byte" }
     set p [real [file join $root $rel]]
     if {![Inside $root $p]} { error "path is outside the work folder: $rel" }
@@ -63,7 +63,7 @@ proc harness::paths::resolve {root rel} {
 }
 
 # The path of ABS relative to ROOT, for the output of a tool.
-proc harness::paths::rel {root abs} {
+proc jcode::paths::rel {root abs} {
     if {$abs eq $root} { return . }
     string range $abs [expr {[string length $root] + 1}] end
 }

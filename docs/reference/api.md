@@ -12,7 +12,7 @@ Each route under `/api/` needs one of these:
 Each request needs the header `Host: localhost:PORT` or `Host: 127.0.0.1:PORT`, else the status is 421.
 
 ```sh
-curl -s -H "Authorization: Bearer $(cat ~/.local/state/roost/token)" http://localhost:7717/api/agents/a1/cost
+curl -s -H "Authorization: Bearer $(cat ~/.local/state/jcode/token)" http://localhost:7717/api/agents/a1/cost
 ```
 
 ```json

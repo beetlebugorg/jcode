@@ -9,23 +9,23 @@
 
 package require ztcl::json
 
-namespace eval harness::u {}
+namespace eval jcode::u {}
 
 # N random bytes from the system, as hex.
-proc harness::u::randhex {n} {
+proc jcode::u::randhex {n} {
     set f [open /dev/urandom rb]
     try { set b [read $f $n] } finally { close $f }
     if {[string length $b] != $n} { error "short read of /dev/urandom" }
     binary encode hex $b
 }
 
-proc harness::u::now {} { clock milliseconds }
+proc jcode::u::now {} { clock milliseconds }
 
-proc harness::u::b64url {bytes} {
+proc jcode::u::b64url {bytes} {
     string map {+ - / _ = {}} [binary encode base64 $bytes]
 }
 
-proc harness::u::unb64url {text} {
+proc jcode::u::unb64url {text} {
     if {![regexp {^[A-Za-z0-9_-]*$} $text]} { error "bad base64url" }
     set t [string map {- + _ /} $text]
     switch [expr {[string length $t] % 4}] {
@@ -38,7 +38,7 @@ proc harness::u::unb64url {text} {
 
 # Compares two texts in a time that does not depend on the first
 # difference.
-proc harness::u::same {a b} {
+proc jcode::u::same {a b} {
     if {[string length $a] != [string length $b]} { return 0 }
     set d 0
     foreach x [split $a ""] y [split $b ""] {
@@ -49,27 +49,27 @@ proc harness::u::same {a b} {
 
 # Bytes as UTF-8 text. A byte that is not UTF-8 becomes U+FFFD, and the
 # text gets a note, so that the JSON of the state is always valid.
-proc harness::u::utf8 {bytes} {
+proc jcode::u::utf8 {bytes} {
     if {![catch {encoding convertfrom utf-8 $bytes} t]} { return $t }
     set t [encoding convertfrom -profile replace utf-8 $bytes]
     return "$t\n(the output has bytes that are not UTF-8: each is shown as U+FFFD)"
 }
 
 # Reads a file as UTF-8 text, with each byte that is not UTF-8 replaced.
-proc harness::u::slurpAny {path} {
+proc jcode::u::slurpAny {path} {
     set f [open $path rb]
     try { return [utf8 [read $f]] } finally { close $f }
 }
 
 # Reads a file as UTF-8 text.
-proc harness::u::slurp {path} {
+proc jcode::u::slurp {path} {
     set f [open $path r]
     fconfigure $f -encoding utf-8
     try { return [read $f] } finally { close $f }
 }
 
 # Writes a file as UTF-8 text in one step: a new file, then a rename.
-proc harness::u::spit {path text {mode 0o644}} {
+proc jcode::u::spit {path text {mode 0o644}} {
     set tmp $path.tmp[pid]
     set f [open $tmp w $mode]
     fconfigure $f -encoding utf-8 -translation lf
@@ -77,12 +77,12 @@ proc harness::u::spit {path text {mode 0o644}} {
     file rename -force $tmp $path
 }
 
-proc harness::u::spitBytes {path bytes {mode 0o600}} {
+proc jcode::u::spitBytes {path bytes {mode 0o600}} {
     set f [open $path wb $mode]
     try { puts -nonewline $f $bytes } finally { close $f }
 }
 
-proc harness::u::appendLine {path line} {
+proc jcode::u::appendLine {path line} {
     set f [open $path a 0o600]
     fconfigure $f -encoding utf-8 -translation lf
     try { puts $f $line } finally { close $f }
@@ -90,31 +90,31 @@ proc harness::u::appendLine {path line} {
 
 # One line of text that is safe to show on a terminal: each control
 # character becomes a space, and the text stops at MAX characters.
-proc harness::u::line {text {max 0}} {
+proc jcode::u::line {text {max 0}} {
     set t [regsub -all {[\x00-\x1f\x7f-\x9f]} $text " "]
     if {$max > 0 && [string length $t] > $max} { set t "[string range $t 0 [expr {$max - 2}]]…" }
     return $t
 }
 
 # Text that is safe to show on a terminal and keeps its line ends.
-proc harness::u::text {text} {
+proc jcode::u::text {text} {
     regsub -all {[\x00-\x09\x0b-\x1f\x7f-\x9f]} $text " "
 }
 
 # The JSON builders, with short names.
-proc harness::u::js {s} { ztcl::json string $s }
-proc harness::u::jn {n} { ztcl::json number $n }
-proc harness::u::jb {b} { ztcl::json bool $b }
-proc harness::u::jo {args} { ztcl::json object {*}$args }
-proc harness::u::ja {args} { ztcl::json array {*}$args }
-proc harness::u::jl {items} { ztcl::json array {*}$items }
+proc jcode::u::js {s} { ztcl::json string $s }
+proc jcode::u::jn {n} { ztcl::json number $n }
+proc jcode::u::jb {b} { ztcl::json bool $b }
+proc jcode::u::jo {args} { ztcl::json object {*}$args }
+proc jcode::u::ja {args} { ztcl::json array {*}$args }
+proc jcode::u::jl {items} { ztcl::json array {*}$items }
 
 # Parses JSON text to Tcl values, with null as an empty string.
-proc harness::u::parse {text} { ztcl::json parse -null "" $text }
+proc jcode::u::parse {text} { ztcl::json parse -null "" $text }
 
 # Walks a typed tree of `ztcl::json parse -typed` by keys and indexes.
 # Gives an empty string when the path has no value.
-proc harness::u::tget {tree args} {
+proc jcode::u::tget {tree args} {
     foreach k $args {
         switch [lindex $tree 0] {
             object {
@@ -136,7 +136,7 @@ proc harness::u::tget {tree args} {
 }
 
 # The plain value of a typed leaf.
-proc harness::u::tval {tree} {
+proc jcode::u::tval {tree} {
     switch [lindex $tree 0] {
         string - number - bool { lindex $tree 1 }
         default { return "" }

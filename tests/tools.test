@@ -5,14 +5,14 @@
 set w [tmpdir tools]
 set out [tmpdir tools-out]
 file link -symbolic $w/esc $out
-set root [harness::paths::root $w]
+set root [jcode::paths::root $w]
 
 # Runs a tool in a coroutine and gives {ok text}.
 proc tool {name in {mode all}} {
     set ::toolDone ""
-    set iso [harness::isolate::open none $::root 0 $mode]
+    set iso [jcode::isolate::open none $::root 0 $mode]
     coroutine toolco apply {{iso name in} {
-        set ::toolDone [harness::tools::call $::root $iso $name $in]
+        set ::toolDone [jcode::tools::call $::root $iso $name $in]
     }} $iso $name $in
     waitFor {expr {$::toolDone ne ""}}
     list [dict get $::toolDone ok] [dict get $::toolDone text]
@@ -61,7 +61,7 @@ a; touch z
 }} 0}
 
 test tools-8 {the tool list has run only when it is on} -body {
-    list [string match *\"run\"* [harness::tools::config 0]] [string match *\"run\"* [harness::tools::config 1]]
+    list [string match *\"run\"* [jcode::tools::config 0]] [string match *\"run\"* [jcode::tools::config 1]]
 } -result {0 1}
 
 test tools-9 {read_file and edit_file refuse a file past the size cap, with no read of it} -body {
@@ -76,11 +76,11 @@ test tools-9 {read_file and edit_file refuse a file past the size cap, with no r
 
 
 test tools-10 {write_file and edit_file keep the permissions of the file} -constraints linux -body {
-    harness::u::spit $::w/x.sh "echo a\n"
+    jcode::u::spit $::w/x.sh "echo a\n"
     file attributes $::w/x.sh -permissions 00755
     tool write_file {path x.sh content "echo b\n"}
     set a [file attributes $::w/x.sh -permissions]
     tool edit_file {path x.sh old b new c}
-    list $a [file attributes $::w/x.sh -permissions] [harness::u::slurp $::w/x.sh]
+    list $a [file attributes $::w/x.sh -permissions] [jcode::u::slurp $::w/x.sh]
 } -result {00755 00755 {echo c
 }}

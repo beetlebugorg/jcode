@@ -1,13 +1,13 @@
 # Cap the cost
 
-Each model call has a cost in tokens. roost counts four kinds: input, output, cache read, and cache write. It shows the USD of each agent from the prices of [config.json](../reference/configuration.md).
+Each model call has a cost in tokens. jcode counts four kinds: input, output, cache read, and cache write. It shows the USD of each agent from the prices of [config.json](../reference/configuration.md).
 
 ## See the cost
 
 `list` shows the tokens and the USD of each agent. `cost ID` prints a table in Markdown, for the body of a pull request:
 
 ```sh
-bin/run cost a1
+jcode cost a1
 ```
 
 ```
@@ -35,7 +35,7 @@ bin/run cost a1
 | `--max-out N` | The output tokens of one model call. A reply that stops at the cap with no text gets one more try with twice the cap, up to 32000. | 4096 |
 
 ```sh
-bin/run start --dir hello --model us.amazon.ergo-1.0 --brief brief.md --max-turns 20 --max-tokens 200000
+jcode start --dir hello --model us.amazon.ergo-1.0 --brief brief.md --max-turns 20 --max-tokens 200000
 ```
 
 ## Set the prices

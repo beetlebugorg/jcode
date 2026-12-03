@@ -24,7 +24,7 @@ The code allows one passkey and 5 tries. After 5 wrong codes, only a restart of 
 The browser on the computer can use a passkey on a phone through the "hybrid" sign-in of the browser: the browser shows a QR code, and the phone scans it. The phone and the computer need Bluetooth. The page stays on the computer: the daemon listens on 127.0.0.1 only, and a phone cannot open the page directly.
 
 > [!NOTE]
-> The tests check the sign-in with the virtual authenticator of Chromium ([tests/browser.mjs](https://github.com/beetlebugorg/roost/blob/main/tests/browser.mjs)). The sign-in with a real phone is not tested yet.
+> The tests check the sign-in with the virtual authenticator of Chromium ([tests/browser.mjs](https://github.com/beetlebugorg/jcode/blob/main/tests/browser.mjs)). The sign-in with a real phone is not tested yet.
 
 ## What the page checks
 

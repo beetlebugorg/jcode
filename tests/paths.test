@@ -9,23 +9,23 @@ file link -symbolic $w/sub/esc $out
 file link -symbolic $w/sub/in $w/sub
 exec ln -s $w/loop2 $w/loop1
 exec ln -s $w/loop1 $w/loop2
-set root [harness::paths::root $w]
+set root [jcode::paths::root $w]
 
 test paths-1 {a path inside gives the absolute path} -body {
-    list [harness::paths::rel $root [harness::paths::resolve $root a/b.txt]] [harness::paths::rel $root [harness::paths::resolve $root ""]] [harness::paths::rel $root [harness::paths::resolve $root sub/in/x]]
+    list [jcode::paths::rel $root [jcode::paths::resolve $root a/b.txt]] [jcode::paths::rel $root [jcode::paths::resolve $root ""]] [jcode::paths::rel $root [jcode::paths::resolve $root sub/in/x]]
 } -result {a/b.txt . sub/x}
 
 test paths-2 {each escape is refused} -body {
     lmap p [list ../x a/../../x /etc/passwd sub/esc sub/esc/f sub/in/../../x sub/esc/../../x $out/f] {
-        catch {harness::paths::resolve $root $p} e
+        catch {jcode::paths::resolve $root $p} e
         string range $e 0 20
     }
 } -result [lrepeat 8 {path is outside the w}] -match glob
 
 test paths-3 {the errors name the reason} -body {
-    list [catch {harness::paths::resolve $root "a\x00b"} e] $e [catch {harness::paths::resolve $root loop1} e2] $e2
+    list [catch {jcode::paths::resolve $root "a\x00b"} e] $e [catch {jcode::paths::resolve $root loop1} e2] $e2
 } -result {1 {bad path: a NUL byte} 1 {too many links}}
 
 test paths-4 {an absolute path inside the root is allowed} -body {
-    harness::paths::rel $root [harness::paths::resolve $root $w/sub]
+    jcode::paths::rel $root [jcode::paths::resolve $root $w/sub]
 } -result sub

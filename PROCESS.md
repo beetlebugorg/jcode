@@ -1,6 +1,6 @@
 # Development process
 
-roost has the work model of ztcl: one owner, one coordinator, and workers. Each of them but the owner is an AI session. [PROCESS.md of ztcl](https://github.com/beetlebugorg/ztcl/blob/main/PROCESS.md) has the roles, the queue, and the rules of the work. This page has only what is different for roost.
+jcode has the work model of ztcl: one owner, one coordinator, and workers. Each of them but the owner is an AI session. [PROCESS.md of ztcl](https://github.com/beetlebugorg/ztcl/blob/main/PROCESS.md) has the roles, the queue, and the rules of the work. This page has only what is different for jcode.
 
 ## The owner
 
@@ -8,7 +8,7 @@ The owner gives the goals and the order of the work, and makes each decision tha
 
 ## The workers
 
-Agents of roost itself do much of the work, one issue each. The coordinator writes the brief, starts the agent with the isolation level `process` or `vm`, reviews the change, runs the tests outside the sandbox, and opens the pull request. A pull request of such an agent states its cost (`roost cost ID`).
+Agents of jcode itself do much of the work, one issue each. The coordinator writes the brief, starts the agent with the isolation level `process` or `vm`, reviews the change, runs the tests outside the sandbox, and opens the pull request. A pull request of such an agent states its cost (`jcode cost ID`).
 
 ## The gate
 
