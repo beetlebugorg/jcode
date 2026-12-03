@@ -43,6 +43,8 @@ test cloud-2 {run-instances: the profile of the role, the subnet and group, IMDS
 set ::cst [tmpdir cstate]
 set ::cw [tmpdir cwork]
 exec git -C $::cw init -q -b main
+exec git -C $::cw config user.name "Test Person"
+exec git -C $::cw config user.email test@example.org
 jcode::u::spit $::cw/hello.sh "#!/bin/sh\necho hello\n"
 exec git -C $::cw add .
 exec git -C $::cw -c user.name=t -c user.email=t@t commit -qm init
@@ -80,11 +82,12 @@ test cloud-3 {a job runs on a fake instance: the question, the answer, the repor
     set r [ccli read $id]
     if {[catch {exec git -C $::cw log --format=%s jcode/a1} log]} { return [list $w1 $s $w2 $r [jcode::u::slurp $::cst.log]] }
     set file [exec git -C $::cw show jcode/a1:hello.sh]
+    set who [exec git -C $::cw log -1 --format=%an/%ae jcode/a1]
     list $id [string match "a1 asks cloud *Also a --help?" $w1] [string match "a1 running cloud*" $s] [string match "a1 done cloud*" $w2] \
         [string match "*note: cloud: the instance fake-*report: hello.sh takes a name*" $r] [regexp {note: cloud: the commits of the agent are on the branch jcode/a1; the agent started \d+ s after the launch \(the worker [0-9.]+ s, the caches [0-9.]+ s\)} $r] \
-        $log [string match {*${1:-world}*} $file] [ccli cloud ls]
+        $log [string match {*${1:-world}*} $file] [ccli cloud ls] $who
 } -result {a1 1 1 1 1 1 {jcode a1: Make hello.sh take a name.
-init} 1 {no instance}}
+init} 1 {no instance} {Test Person/test@example.org}}
 
 test cloud-4 {a work folder with changes that are not committed is refused, and starts no instance} -body {
     jcode::u::spit $::cw/new.txt x
@@ -92,6 +95,18 @@ test cloud-4 {a work folder with changes that are not committed is refused, and 
     file delete $::cw/new.txt
     list $r [glob -nocomplain -directory $::cstore/instances *a2*]
 } -result {{ERR 400: the work folder has changes that are not committed: commit or stash them; the instance gets only the commits} {}}
+
+test cloud-4b {a work folder with no git identity is refused, and the brief of a job ends with the rules} -body {
+    set d [tmpdir cnoid]
+    exec git -C $d init -q -b main
+    jcode::u::spit $d/x.txt x
+    exec git -C $d add .
+    exec git -C $d -c user.name=t -c user.email=t@t commit -qm init
+    set r [ccli start --dir $d --model fake:$::cfake --brief $::cbrief --isolation cloud]
+    set j [glob -nocomplain $::cstore/jobs/*/in/job.json]
+    set brief [dict get [jcode::u::parse [jcode::u::slurp [lindex $j 0]]] brief]
+    list $r [string match "*Do not run `git config`*full test suite once*" $brief]
+} -result {{ERR 400: the work folder has no git user.name: set user.name and user.email (git config) before a cloud job} 1}
 
 test cloud-5 {the reaper ends a fake instance after its deadline, and the limit of instances refuses a start} -constraints linux -body {
     set pid [exec sleep 60 &]

@@ -28,6 +28,11 @@
 # (jcode::isolate::program), so a slow call does not stop the event loop.
 
 namespace eval jcode::cloud {
+    # The rules that end the brief of each cloud job.
+    variable rules "Rules of this job:
+- Commit with the git identity that the repository has. Do not run `git config`, and do not use `--author` or `-c user.*`.
+- While you work, run only the tests of the files that you change. Run the full test suite once, at the end, before your report.
+- Do not push."
     variable defaults {driver aws bucket "" store "" region us-east-1 instance_type c7g.2xlarge
         profile jcode-caller subnet "" security_group "" worker_role_id "" aws aws
         cache {} path {}
@@ -440,6 +445,15 @@ proc jcode::cloud::begin {id o} {
     if {[string trim [exec git -C $dir status --porcelain]] ne ""} {
         error "the work folder has changes that are not committed: commit or stash them; the instance gets only the commits"
     }
+    # The commits of the agent carry the git identity of the work folder.
+    foreach k {name email} {
+        if {[catch {exec git -C $dir config user.$k} who($k)] || [string trim $who($k)] eq ""} {
+            error "the work folder has no git user.$k: set user.name and user.email (git config) before a cloud job"
+        }
+        set who($k) [string trim $who($k)]
+    }
+    variable rules
+    set brief "[string trimright [dict get $o brief]]\n\n$rules"
     set type [expr {[dict exists $o instance_type] && [dict get $o instance_type] ne "" ? [dict get $o instance_type] : [dict get $conf instance_type]}]
     foreach t $type { if {![regexp {^[a-z0-9]+\.[a-z0-9]+$} $t]} { error "a bad instance type \"$t\"" } }
     if {![llength $type]} { error "no instance type" }
@@ -454,7 +468,7 @@ proc jcode::cloud::begin {id o} {
         foreach f [glob -directory [file join $src lib] *.tcl] { file copy $f $tmp/src/lib/[file tail $f] }
         exec tar czf $tmp/src.tgz -C $tmp/src main.tcl lib 2>@1
         jcode::u::spit $tmp/job.json [jcode::u::jo id [jcode::u::js $id] model [jcode::u::js [dict get $o model]] \
-            brief [jcode::u::js [dict get $o brief]] run [jcode::u::js [dict get $o run]] base [jcode::u::js $base] \
+            brief [jcode::u::js $brief] user_name [jcode::u::js $who(name)] user_email [jcode::u::js $who(email)] run [jcode::u::js [dict get $o run]] base [jcode::u::js $base] \
             region [jcode::u::js [dict get $conf region]] max_turns [jcode::u::jn [dict get $o max_turns]] \
             max_tokens [jcode::u::jn [dict get $o max_tokens]] max_out [jcode::u::jn [dict get $o max_out]] \
             idle_timeout [jcode::u::jn [dict get $o idle_timeout]] exec_timeout [jcode::u::jn [dict get $o exec_timeout]] \
@@ -656,6 +670,9 @@ proc jcode::cloud::worker {store job dir} {
     set work [file join $dir work]
     file delete -force $work
     exec git clone --quiet $dir/repo.bundle $work 2>@1
+    if {[dict get $j user_name] eq "" || [dict get $j user_email] eq ""} { error "the job has no git identity" }
+    exec git -C $work config user.name [dict get $j user_name]
+    exec git -C $work config user.email [dict get $j user_email]
     exec git -C $work checkout --quiet -B jcode-work [dict get $j base] 2>@1
     set jcode::provider::region [dict get $j region]
     jcode::agent::init [file join $dir state]
@@ -741,7 +758,7 @@ proc jcode::cloud::Result {} {
     catch {
         exec git -C $work add -A 2>@1
         set first [lindex [split [dict get $W j brief] \n] 0]
-        exec git -C $work -c user.name=jcode -c user.email=jcode@localhost commit --quiet -m "jcode [dict get $W j id]: [string range $first 0 60]" 2>@1
+        exec git -C $work commit --quiet -m "jcode [dict get $W j id]: [string range $first 0 60]" 2>@1
     }
     if {[string trim [exec git -C $work rev-list $base..HEAD]] ne ""} {
         exec git -C $work bundle create $dir/result.bundle $base..HEAD 2>@1

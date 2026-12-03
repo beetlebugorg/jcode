@@ -44,6 +44,7 @@ The level needs KVM and the guest image in the store of `ztcl::vm` ([Run an agen
 The level needs AWS resources that the owner makes, and `cloud` in [config.json](configuration.md); [the design](https://github.com/beetlebugorg/jcode/blob/main/docs/dev/cloud.md) has each one. Each call to AWS assumes the role `jcode-caller` through the AWS profile of `profile`, so jcode never uses the rights of your user.
 
 - The work folder must have no change that is not committed: the instance gets a git bundle of the branch.
+- The work folder must have a git `user.name` and `user.email`. The commits of the agent carry them.
 - The agent runs its commands at the level `none` on the instance. The instance is the sandbox: no inbound port, no SSH, and only port 443 out.
 - `send`, `stop`, and `interrupt` work as at the other levels, with a delay of some seconds.
 - At the end, the commits of the agent are on the branch `jcode/ID` of the work folder. `jcode cost` and the transcript have the cost of the instance.
