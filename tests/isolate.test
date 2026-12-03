@@ -152,7 +152,9 @@ test isolate-15 {process: a kill with a reason (the interrupt) ends the command,
 } -result {137 {start
 stopped by the coordinator} 0 {0 hi}}
 
-test isolate-16 {process: the memory of one agent} -constraints process -body {
+set ::have(mem) [expr {$::have(process) && [harness::isolate::MemOk]}]
+
+test isolate-16 {process: the memory of one agent} -constraints mem -body {
     set h [harness::isolate::open process $wroot 0 all {mem 100000000}]
     set r [runIn $h {python3 -c "x = bytearray(300*1024*1024); print(1)"; echo code=$?}]
     harness::isolate::close $h

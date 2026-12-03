@@ -89,8 +89,20 @@ proc harness::isolate::NewThread {h} {
     set write [list [dict get $h dir] {*}[dict get $h write]]
     if {[dict get $h scratch] ne ""} { lappend write [dict get $h scratch] }
     set mem {}
-    if {[dict get $h mem] ne ""} { set mem [list -memory [dict get $h mem]] }
+    if {[dict get $h mem] ne ""} {
+        if {![MemOk]} { error "this ztcl has no -memory option of thread::create: a memory limit for one agent (--mem) needs a later build" }
+        set mem [list -memory [dict get $h mem]]
+    }
     thread::create -isolation process -files host -caps $caps -write $write {*}$mem
+}
+
+# 1 when thread::create has the option -memory (after ztcl 1.0.0-beta.7).
+proc harness::isolate::MemOk {} {
+    variable memOk
+    if {![info exists memOk]} {
+        set memOk [expr {![catch {thread::release [thread::create -memory 100000000 {}]}]}]
+    }
+    return $memOk
 }
 
 proc harness::isolate::close {h} {
