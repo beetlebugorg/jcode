@@ -29,6 +29,7 @@ proc shot {file} {
     foreach w [tui::winfo children .] { tui::destroy $w }
 }
 set out [file join [file dirname [file dirname [file normalize [info script]]]] docs dev ux]
+file mkdir $out
 tui::configure -size {96 32}
 
 # 1. The chat while the agent works.
