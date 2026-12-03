@@ -31,6 +31,10 @@ namespace eval harness::isolate {
     variable seq 0
     variable vmImage ztcl-guest
     variable vmMemory 512
+    # setsid of util-linux: each command leads its own process group, so
+    # a kill reaches its children. macOS has none: a kill there reaches
+    # only the processes of the pipeline.
+    variable setsid [expr {[file executable /usr/bin/setsid] ? "/usr/bin/setsid" : ""}]
     # A function for each applet of busybox, so a command can say `ls`.
     variable vmPre {for a in $(/bin/busybox --list | /bin/busybox grep '^[a-z][a-z0-9_]*$'); do eval "$a() { /bin/busybox $a \"\$@\"; }"; done; }
 }
@@ -129,7 +133,8 @@ proc harness::isolate::argv {h command dir {marker sh}} {
     # first.
     set lead {}
     if {$sh eq "/bin/sh"} {
-        set lead [list /usr/bin/setsid -w]
+        variable setsid
+        set lead [expr {$setsid eq "" ? {} : [list $setsid -w]}]
         if {[dict size [dict get $h env]] > 0} {
             lappend lead /usr/bin/env
             dict for {k v} [dict get $h env] { lappend lead $k=$v }
@@ -174,7 +179,8 @@ proc harness::isolate::run {h command} {
             # another folder of the guest gives EBUSY in ztcl 1.0.0-beta.7.
             variable vmImage
             # One guest for each call, made here so that a stop can
-            # delete it: the close of the channel does not end it.
+            # delete it: the close of the channel does not end it
+            # (beetlebugorg/ztcl#1330).
             set opts [list -image $vmImage -memory $vmMemory -share [list [dict get $h dir] /mnt/share rw]]
             if {[dict get $h net]} { lappend opts -net nat }
             if {[catch {
@@ -371,6 +377,14 @@ proc harness::isolate::kill {co {why ""}} {
 
 # The process groups of the processes whose command line has MARKER.
 proc harness::isolate::Groups {marker} {
+    # Never the group of the daemon: with no setsid, a command stays in it.
+    set own 0
+    catch {
+        set f [::open /proc/self/stat r]
+        set st [::read $f]
+        ::close $f
+        set own [lindex [string range $st [expr {[string last ")" $st] + 2}] end] 2]
+    }
     set out {}
     foreach d [glob -nocomplain -directory /proc -types d {[0-9]*}] {
         if {[catch {
@@ -387,7 +401,7 @@ proc harness::isolate::Groups {marker} {
         # The fields after the name (in parentheses): state ppid pgrp.
         set rest [string range $st [expr {[string last ")" $st] + 2}] end]
         set g [lindex $rest 2]
-        if {[string is integer -strict $g] && $g > 1 && $g ni $out} { lappend out $g }
+        if {[string is integer -strict $g] && $g > 1 && $g != $own && $g ni $out} { lappend out $g }
     }
     return $out
 }

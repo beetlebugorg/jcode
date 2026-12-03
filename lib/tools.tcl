@@ -17,6 +17,9 @@
 
 namespace eval harness::tools {
     variable readMax 60000
+    # read_file and edit_file refuse a larger file: the daemon reads the
+    # whole file into its memory.
+    variable fileMax 16777216
     variable listMax 400
     variable searchMax 200
 }
@@ -101,6 +104,7 @@ proc harness::tools::Do {root iso name in} {
         read_file {
             set p [harness::paths::resolve $root [Arg $in path]]
             if {![file isfile $p]} { error "no file [Arg $in path]" }
+            Size $p
             set lines [split [harness::u::slurpAny $p] \n]
             set from [expr {max(1, [Arg $in offset 1])}]
             set n [Arg $in limit 0]
@@ -123,6 +127,8 @@ proc harness::tools::Do {root iso name in} {
         }
         edit_file {
             set p [harness::paths::resolve $root [Arg $in path]]
+            if {![file isfile $p]} { error "no file [Arg $in path]" }
+            Size $p
             set text [harness::u::slurpAny $p]
             set old [Arg $in old]
             if {$old eq ""} { error "old is empty" }
@@ -167,6 +173,11 @@ proc harness::tools::Do {root iso name in} {
         }
         default { error "no tool \"$name\"" }
     }
+}
+
+proc harness::tools::Size {p} {
+    variable fileMax
+    if {[file size $p] > $fileMax} { error "the file is larger than $fileMax bytes: use run, or search" }
 }
 
 # Lists the files below DIR as paths relative to ROOT. A folder ends with

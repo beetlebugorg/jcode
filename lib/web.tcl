@@ -123,6 +123,12 @@ proc harness::web::handle {req} {
     }
     if {$m ne "POST" || ![string match /auth/* $path]} { return [Err $ch 405 "not allowed"] }
     if {[harness::daemon::Header $req origin] ne $origin} { return [Err $ch 403 "refused: a bad origin"] }
+    # A route that a session can use also needs the CSRF token of it.
+    set sid [harness::daemon::Session $req]
+    if {$sid ne "" && $path in {/auth/register/begin /auth/register/finish /auth/logout}
+        && ![harness::u::same [harness::daemon::Header $req x-csrf] [harness::daemon::csrf $sid]]} {
+        return [Err $ch 403 "refused: a bad CSRF token"]
+    }
     set body {}
     if {[string trim [dict get $req body]] ne "" && ([catch {harness::u::parse [dict get $req body]} body] || [catch {dict size $body}])} {
         return [Err $ch 400 "the body is not a JSON object"]

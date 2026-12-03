@@ -97,7 +97,6 @@ test web-6 {a replay of the same sign-in is refused} -constraints crypto -body {
     lindex [postj /auth/login/finish {{"id":"x","clientDataJSON":"x","authenticatorData":"x","signature":"x"}}] 2
 } -result {{"error":"no challenge: begin again"}}
 
-catch {exec kill $::wpid}
 
 test web-esc {agent text stays text: the page uses no HTML sink, and the CLI drops control characters} -body {
     set js [harness::u::slurp [file join $::srcRoot web app.js]]
@@ -105,3 +104,36 @@ test web-esc {agent text stays text: the page uses no HTML sink, and the CLI dro
     list [regexp {innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(} $js] \
         [harness::cli::Entry [dict create n 1 kind agent text $t] 0]
 } -result {0 {1 agent: <script>x</script><img src=x onerror=y> [2J }}
+
+test web-7 {bytes that are not UTF-8 in the body and the query get an answer, not a fault} -body {
+    set n [file size $::wlog]
+    lassign [postj /auth/none "\{\"x\":\"\xff\xfe\"\}"] s1 h1 b1
+    lassign [req GET /api/agents?x=%ff] s2
+    after 100
+    list $s1 $b1 $s2 [expr {[file size $::wlog] - $n}]
+} -result {400 {{"error":"no such route"}} 401 0}
+
+test web-8 {the server closes each connection past the cap, and answers again when they close} -body {
+    set socks {}
+    for {set i 0} {$i < 64} {incr i} { lappend socks [socket 127.0.0.1 $::wport] }
+    after 300
+    set c [socket 127.0.0.1 $::wport]
+    fconfigure $c -translation binary
+    puts -nonewline $c "GET / HTTP/1.1\r\nHost: localhost:$::wport\r\n\r\n"
+    catch {flush $c}
+    set past [catch {read $c} d]
+    set past [expr {$past || $d eq ""}]
+    catch {close $c}
+    foreach s $socks { close $s }
+    after 300
+    list $past [lindex [req GET /] 0]
+} -result {1 200}
+
+test web-9 {a sign-in route of a session needs the CSRF token} -constraints crypto -body {
+    set no [lindex [req POST /auth/logout [list Cookie $::cookie Origin $::O]] 0]
+    set reg [lindex [req POST /auth/register/begin [list Cookie $::cookie Origin $::O]] 0]
+    set still [lindex [req GET /api/agents [list Cookie $::cookie]] 0]
+    list $no $reg $still
+} -result {403 403 200}
+
+catch {exec kill $::wpid}

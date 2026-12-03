@@ -4,7 +4,7 @@
 # only when `check` finds the level. The test of the level vm checks
 # that a start fails with the reason when the host has no guest image.
 
-set ::have(process) [expr {[harness::isolate::check process] eq ""}]
+set ::have(process) [expr {$::have(linux) && [harness::isolate::check process] eq ""}]
 set ::have(noVm) [expr {[harness::isolate::check vm] ne ""}]
 set ::have(vm) [expr {!$::have(noVm)}]
 
@@ -117,7 +117,7 @@ close $::lsock
 
 proc sleepers {n} { llength [lsearch -all [split [exec ps -eo args] \n] "sleep $n"] }
 
-test isolate-13 {none: a command with no output for the idle time ends, with its process group} -body {
+test isolate-13 {none: a command with no output for the idle time ends, with its process group} -constraints setsid -body {
     set h [harness::isolate::open none $wroot 0 all {idle 1}]
     set r [runIn $h {echo a; sleep 57 & sleep 57; echo b}]
     after 300
@@ -160,3 +160,13 @@ test isolate-16 {process: the memory of one agent} -constraints mem -body {
     harness::isolate::close $h
     string match "*code=137*" $r
 } -result 1
+
+test isolate-17 {a stop never kills the process group of the daemon} -constraints linux -body {
+    # The marker is an argument of this process: as with a command that
+    # stays in the group of the daemon.
+    set args [split [string trimright [harness::u::slurpAny /proc/self/cmdline] \0] \0]
+    set m [lindex $args [expr {[lsearch $args --tmp] + 1}]]
+    set st [harness::u::slurp /proc/self/stat]
+    set own [lindex [string range $st [expr {[string last ")" $st] + 2}] end] 2]
+    expr {$own in [harness::isolate::Groups $m]}
+} -result 0

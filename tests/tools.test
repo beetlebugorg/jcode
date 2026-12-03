@@ -63,3 +63,14 @@ a; touch z
 test tools-8 {the tool list has run only when it is on} -body {
     list [string match *\"run\"* [harness::tools::config 0]] [string match *\"run\"* [harness::tools::config 1]]
 } -result {0 1}
+
+test tools-9 {read_file and edit_file refuse a file past the size cap, with no read of it} -body {
+    set f [open $::w/big.bin wb]
+    seek $f 100000000
+    puts -nonewline $f x
+    close $f
+    set r [list [tool read_file {path big.bin}] [tool edit_file {path big.bin old x new y}]]
+    file delete $::w/big.bin
+    set r
+} -result {{0 {error: the file is larger than 16777216 bytes: use run, or search}} {0 {error: the file is larger than 16777216 bytes: use run, or search}}}
+

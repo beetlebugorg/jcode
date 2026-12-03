@@ -5,7 +5,9 @@
 # (30 s), and calls the handler with a dict: method, path, query (a
 # dict), headers (a dict with lower-case names), body, and chan. The
 # handler answers with `reply`, now or later (a long poll). Each
-# connection carries one request.
+# connection carries one request. At most 64 connections are open at one
+# time: the server closes each one past that cap with no reply. A byte
+# of the body or of the query that is not UTF-8 becomes U+FFFD.
 #
 # The client is a blocking call for the command line, the TUI, and the
 # GUI: one request, then the status and the body.
@@ -13,6 +15,7 @@
 namespace eval harness::http {
     variable headMax 16384
     variable bodyMax 1048576
+    variable connMax 64
     variable conns
 }
 
@@ -22,6 +25,8 @@ proc harness::http::serve {addr port handler} {
 
 proc harness::http::Accept {handler ch addr port} {
     variable conns
+    variable connMax
+    if {[array size conns] >= $connMax} { catch {close $ch}; return }
     fconfigure $ch -blocking 0 -translation binary -buffering full
     set conns($ch) [dict create buf "" handler $handler peer $addr timer [after 30000 [list harness::http::Drop $ch]]]
     fileevent $ch readable [list harness::http::Read $ch]
@@ -93,7 +98,7 @@ proc harness::http::Read {ch} {
         }
     }
     set req [dict create method $method path $path query $query headers $headers \
-        body [encoding convertfrom utf-8 $body] chan $ch peer [dict get $conns($ch) peer]]
+        body [encoding convertfrom -profile replace utf-8 $body] chan $ch peer [dict get $conns($ch) peer]]
     set handler [dict get $conns($ch) handler]
     if {[catch {{*}$handler $req} e o]} {
         puts stderr "request $method $path: [dict get $o -errorinfo]"
@@ -109,7 +114,7 @@ proc harness::http::Unescape {s} {
         append out [binary format H2 [string range $s {*}$h]]
         set s [string range $s [expr {[lindex $m 1] + 1}] end]
     }
-    encoding convertfrom utf-8 $out$s
+    encoding convertfrom -profile replace utf-8 $out$s
 }
 
 proc harness::http::Fail {ch code text} {

@@ -21,6 +21,11 @@ set ::have(live) 0
 set ::ztcl ztcl
 set ::ztk ""
 set ::have(ztk) 0
+# The tests of a feature of Linux: Landlock and namespaces (process),
+# setsid, getent, /proc.
+set ::have(linux) [file exists /proc/self/stat]
+set ::have(setsid) [file executable /usr/bin/setsid]
+set ::have(getent) [expr {[file executable /usr/bin/getent] || [file executable /bin/getent]}]
 while {[string match --* [lindex $argv 0]]} {
     switch -- [lindex $argv 0] {
         --tmp { set ::tmpBase [lindex $argv 1]; set argv [lrange $argv 2 end] }
