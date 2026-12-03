@@ -44,7 +44,7 @@ namespace eval jcode::agent {
         max_out int in int out int cache_read int cache_write int created int updated int seq int
         nudges int model_ms int tool_ms int idle_ms int paused int idle_timeout int exec_timeout int mem string
         write string env string checks string base string
-        job string instance string instance_type string launched int deadline int instance_usd string interrupts int saves string rseq int max_usd string price string market string}}
+        job string instance string instance_type string launched int deadline int instance_usd string interrupts int saves string rseq int max_usd string price string market string restarts int prior_usd string}}
     variable resumable {asks done stalled failed}
     # The retries of a model call that failed in a way that can pass
     # (throttling, a server error, the network), with a wait of
@@ -85,7 +85,7 @@ proc jcode::agent::init {stateRoot} {
         }
         set A($id) [dict merge {cache_read 0 cache_write 0 report "" updated 0 nudges 0 model_ms 0 tool_ms 0 idle_ms 0 paused 0
             idle_timeout 300 exec_timeout 1800 mem "" write {} env {} checks {} base ""
-            job "" instance "" instance_type "" launched 0 deadline 0 instance_usd "" interrupts 0 saves {} rseq 0 max_usd "" price {} market spot} $m]
+            job "" instance "" instance_type "" launched 0 deadline 0 instance_usd "" interrupts 0 saves {} rseq 0 max_usd "" price {} market spot restarts 0 prior_usd ""} $m]
         # The states of version 0.
         switch [dict get $A($id) state] {
             waiting { dict set A($id) state [expr {[dict get $A($id) question] ne "" ? "asks" : "stalled"}] }
@@ -99,6 +99,7 @@ proc jcode::agent::init {stateRoot} {
         if {[dict get $A($id) level] eq "cloud"} {
             # The job runs on its instance: the poll goes on.
             if {[dict get $A($id) instance_usd] eq "" && [dict get $A($id) job] ne ""} { after 0 [list jcode::cloud::watch $id] }
+            if {[dict get $A($id) state] eq "queued"} { after 0 jcode::cloud::Queue }
             continue
         }
         if {[dict get $A($id) state] eq "running"} {
@@ -241,7 +242,7 @@ proc jcode::agent::start {opts} {
         max_out [dict get $o max_out] in 0 out 0 cache_read 0 cache_write 0 created [jcode::u::now] \
         updated [jcode::u::now] seq 0 nudges 0 model_ms 0 tool_ms 0 idle_ms 0 paused 0 \
         job "" instance "" instance_type "" launched 0 deadline 0 instance_usd "" interrupts 0 saves {} rseq 0 \
-        max_usd [dict get $o max_usd] price [dict get $o price] market ""]
+        max_usd [dict get $o max_usd] price [dict get $o price] market "" restarts 0 prior_usd ""]
     foreach k {idle_timeout exec_timeout mem write env checks base} { dict set A($id) $k [dict get $o $k] }
     set M($id) {}
     set Iso($id) $iso
@@ -263,9 +264,26 @@ proc jcode::agent::StartCloud {o dir} {
     set why [jcode::isolate::check cloud]
     if {$why ne ""} { error $why }
     set id [NextId 1]
-    if {[catch {jcode::cloud::begin $id [dict replace $o dir $dir]} c]} { error [jcode::cloud::Redact $c] }
+    set o [dict replace $o dir $dir]
+    if {[catch {jcode::cloud::begin $id $o} c]} {
+        if {![jcode::cloud::waitsForRoom $c]} { error [jcode::cloud::Redact $c] }
+        # No Spot room now: the job waits in the queue, and the daemon
+        # starts it when an instance of jcode ends.
+        set c [dict create base "" job "" instance "" instance_type "" market "" launched 0 deadline 0 why $c]
+    }
     NextId
     file mkdir [Dir $id]
+    Record $id $o $c
+    return $id
+}
+
+# Makes the meta of the cloud agent ID from the options O and the job C
+# (from jcode::cloud::begin, or a job of the queue with no instance).
+proc jcode::agent::Record {id o c} {
+    variable A
+    variable M
+    set dir [dict get $o dir]
+    set queued [expr {[dict get $c job] eq ""}]
     set A($id) [dict create id $id model [dict get $o model] dir $dir level cloud \
         net 1 run [dict get $o run] state running reason "" question "" report "" turns 0 \
         max_turns [dict get $o max_turns] tokens 0 max_tokens [dict get $o max_tokens] \
@@ -275,14 +293,73 @@ proc jcode::agent::StartCloud {o dir} {
         base [dict get $c base] job [dict get $c job] instance [dict get $c instance] instance_type [dict get $c instance_type] \
         launched [dict get $c launched] deadline [dict get $c deadline] instance_usd "" interrupts 0 \
         saves [expr {[dict exists $o save] ? [dict keys [dict get $o save]] : {}}] rseq 0 \
-        max_usd [dict get $o max_usd] price [dict get $o price] market [dict get $c market]]
+        max_usd [dict get $o max_usd] price [dict get $o price] market [dict get $c market] restarts 0 prior_usd ""]
     set M($id) {}
     jcode::u::spit [file join [Dir $id] brief.txt] [dict get $o brief] 0o600
+    if {$queued} {
+        dict set A($id) state queued
+        dict set A($id) reason [jcode::cloud::Redact [dict get $c why]]
+        jcode::u::spit [file join [Dir $id] queued.json] [jcode::u::jo opts [jcode::u::js $o]] 0o600
+        SaveMeta $id
+        Log $id brief [dict get $o brief]
+        Log $id note "cloud: the job waits for Spot room: [dict get $A($id) reason]"
+        after 1000 jcode::cloud::Queue
+        return
+    }
     SaveMeta $id
     Log $id brief [dict get $o brief]
+    Launched $id $c
+}
+
+# The note of a launch, and the watch of the job.
+proc jcode::agent::Launched {id c} {
     Log $id note "cloud: the instance [dict get $c instance] ([dict get $c instance_type], [dict get $c market]) runs the job; time limit [expr {([dict get $c deadline] - [dict get $c launched]) / 60}] min"
     jcode::cloud::watch $id
-    return $id
+}
+
+# Starts the queued cloud agent ID. Gives 1 when it has an instance, 0
+# when it still waits for room. Another error fails the agent.
+proc jcode::agent::dequeue {id} {
+    variable A
+    set f [file join [Dir $id] queued.json]
+    if {![file exists $f]} { return 1 }
+    set o [dict get [jcode::u::parse [jcode::u::slurp $f]] opts]
+    if {[catch {jcode::cloud::begin $id $o} c]} {
+        if {[jcode::cloud::waitsForRoom $c]} { return 0 }
+        file delete $f
+        Finish $id failed "the launch failed: [jcode::cloud::Redact $c]"
+        return 1
+    }
+    file delete $f
+    foreach k {base job instance instance_type market launched deadline} { dict set A($id) $k [dict get $c $k] }
+    dict set A($id) state running
+    dict set A($id) reason ""
+    SaveMeta $id
+    Launched $id $c
+    return 1
+}
+
+# Starts the cloud agent ID again after a Spot interruption, on a new
+# instance, from the commit START that holds its work so far.
+proc jcode::agent::restart {id start usd} {
+    variable A
+    set o [dict create model [dict get $A($id) model] dir [dict get $A($id) dir] run [dict get $A($id) run] \
+        max_turns [dict get $A($id) max_turns] max_tokens [dict get $A($id) max_tokens] max_out [dict get $A($id) max_out] \
+        idle_timeout [dict get $A($id) idle_timeout] exec_timeout [dict get $A($id) exec_timeout] \
+        max_usd [dict get $A($id) max_usd] price [dict get $A($id) price] base [dict get $A($id) base] start $start \
+        brief "[jcode::u::slurp [file join [Dir $id] brief.txt]]\n\nA Spot interruption stopped an earlier run of this task. Its work is the last commit (WIP) of the branch; the text of that commit has its state. Read `git show --stat HEAD` first, and go on from there."]
+    dict incr A($id) restarts
+    dict set A($id) rseq 0
+    dict set A($id) instance_usd ""
+    set prior [expr {[dict exists $A($id) prior_usd] && [dict get $A($id) prior_usd] ne "" ? [dict get $A($id) prior_usd] : 0.0}]
+    dict set A($id) prior_usd [expr {$prior + $usd}]
+    jcode::u::spit [file join [Dir $id] queued.json] [jcode::u::jo opts [jcode::u::js $o]] 0o600
+    dict set A($id) state queued
+    dict set A($id) reason "a restart after a Spot interruption"
+    SaveMeta $id
+    Log $id note "cloud: a Spot interruption ended the instance; the work is on the branch jcode/$id; the job starts again on a new instance"
+    # After the end of the poll of the old job.
+    after 0 jcode::cloud::Queue
 }
 
 # The entries of the transcript of the worker of a cloud agent: each one
@@ -330,6 +407,7 @@ proc jcode::agent::remote {id r} {
 proc jcode::agent::cloudEnd {id state why usd} {
     variable A
     set why [jcode::cloud::Redact $why]
+    if {[dict get $A($id) prior_usd] ne ""} { set usd [format %.4f [expr {$usd + [dict get $A($id) prior_usd]}]] }
     dict set A($id) instance_usd $usd
     if {$state ne ""} {
         dict set A($id) state $state
@@ -343,6 +421,8 @@ proc jcode::agent::cloudEnd {id state why usd} {
     Log $id note "cloud: $why; the instance cost $usd USD"
     SaveMeta $id
     Notify $id
+    # An instance ended: a queued job can have room now.
+    after 0 jcode::cloud::Queue
 }
 
 # A text of the coordinator or of the owner for the agent.
@@ -454,6 +534,11 @@ proc jcode::agent::stop {id} {
     variable A
     set st [dict get $A($id) state]
     if {$st in {stopped capped}} return
+    if {$st eq "queued"} {
+        file delete [file join [Dir $id] queued.json]
+        Finish $id stopped "stopped by a request in the queue"
+        return
+    }
     if {[dict get $A($id) level] eq "cloud"} {
         # The worker stops the agent and puts its result; the poll ends it.
         if {[dict get $A($id) instance_usd] eq ""} { jcode::cloud::control $id 1 [dict get $A($id) interrupts] }

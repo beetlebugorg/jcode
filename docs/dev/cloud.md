@@ -47,11 +47,18 @@ The ids of the account, the bucket, the subnet, and the group go only in the con
 | `ztcl_version`, `ztcl_sha256` | `1.0.0-beta.8`, none | The ztcl release of the worker, and the SHA-256 of its arm64 Linux file. |
 | `store` | none | The folder of the fake driver. |
 | `disk_gb` | 30 | The size of the disk of an instance. |
-| `market` | `spot` | `spot`, `on-demand`, or `spot-then-on-demand`. A job can set its own (`--market`). The last one tries each type and zone on Spot first, then each one on demand. |
+| `market` | `spot` | `spot`, `on-demand`, or `spot-then-on-demand`. A job can set its own (`--market`). The last one tries each type and zone on Spot first, then each one on demand. A market other than `spot` also needs `--yes-on-demand` on each job, also when the config names it. |
+| `queue_ms` | 60000 | While a job waits in the queue, the daemon tries it again after this many ms, and after the end of each instance. |
 | `prices_on_demand` | `c7a.8xlarge 1.642` and the defaults of `prices` | USD for each hour of an on-demand instance. The daily limit uses this price for a job that can run on demand. |
 | `spot_vcpu` | the Service Quota | The Spot vCPU quota. With no value, jcode reads the quota L-34B43A08 once. Before a Spot launch, jcode adds the vCPU of its running Spot instances: a launch past the quota is not tried. Other Spot instances of the account also count against the quota: then set `spot_vcpu` below it. |
 
 An instance type with a `g` after its generation (`c7g`, `t4g`) is arm64; another is x86_64, and gets the x86_64 image and the x86_64 file of ztcl. Then `ztcl_sha256` is a dict: `aarch64 SHA x86_64 SHA`.
+
+## The queue and Spot interruptions
+
+A start that finds no Spot room (the vCPU quota, or `max_instances`) does not fail: the agent gets the state `queued`, and the daemon starts it when an instance of jcode ends, oldest first. `jcode stop` removes a job from the queue.
+
+The worker reads the Spot notice of IMDSv2 (`spot/instance-action`) each 5 s. At the notice, it stops the agent, commits the work tree as a WIP commit with a note of its state, and puts the result and `out/interrupted`. The daemon fetches the branch `jcode/ID` and queues the job again, from that commit, with a line in the brief that says so. The new instance starts a new conversation; the counts of the model start again from 0, and the cost of the instances adds up.
 
 ## The warm cache
 

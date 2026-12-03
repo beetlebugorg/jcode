@@ -22,7 +22,7 @@ proc jcode::cli::usage {} {
   %P start --dir D --model M --brief FILE [--isolation none|process|vm|cloud] [--net]
         [--run off|all|WORD,WORD] [--max-turns N] [--max-tokens N] [--max-out N]
         [--idle-timeout S] [--exec-timeout S] [--mem SIZE] [--write PATH]... [--env K=V]...
-        [--check NAME=COMMAND]... [--clone URL|PATH --branch NAME [--seed-cache DIR]] [--instance-type T] [--save-cache NAME=DIR]... [--max-usd N] [--market spot|on-demand|spot-then-on-demand]
+        [--check NAME=COMMAND]... [--clone URL|PATH --branch NAME [--seed-cache DIR]] [--instance-type T] [--save-cache NAME=DIR]... [--max-usd N] [--yes-on-demand] [--market spot|on-demand|spot-then-on-demand]
   %P list                               the agents, one line each
   %P send ID TEXT...                    a message to the agent (TEXT - reads stdin)
   %P read ID [--since N] [--full] [--json]  the new transcript entries
@@ -33,9 +33,9 @@ proc jcode::cli::usage {} {
   %P cost ID                            a Markdown table of tokens, USD, and times
   %P diff ID                            the changes since the start commit
   %P stop ID                            stop the agent
-States: running, asks, done, stalled, failed (send goes on), capped, stopped.
+States: queued (waits for Spot room), running, asks, done, stalled, failed (send goes on), capped, stopped.
   %P pr ID --issue N [--dry-run]       pushes the commits of ID as jcode/N-SLUG and opens a pull request
-  %P cloud run --dir D --command CMD --out DIR [--script F] [--result PATH] [--market M]
+  %P cloud run --dir D --command CMD --out DIR [--script F] [--result PATH] [--market M [--yes-on-demand]]
         [--instance-type T] [--limit S] [--disk GB] [--env K=V]... [--save-cache NAME=DIR]...
                                        one command on one instance, with no model
   %P cloud ls | reap                   the instances of the level cloud; reap ends each one past its deadline
@@ -55,7 +55,7 @@ proc jcode::cli::parse {argv home} {
     set flags {--port 1 --bind 1 --dir 1 --model 1 --brief 1 --isolation 1 --net 0 --run 1
         --max-turns 1 --max-tokens 1 --max-out 1 --since 1 --full 0 --json 0 --timeout 1 --state 1 --home 1
         --idle-timeout 1 --exec-timeout 1 --mem 1 --write 1 --env 1 --check 1 --clone 1 --branch 1 --seed-cache 1
-        --instance-type 1 --save-cache 1 --issue 1 --dry-run 0 --command 1 --script 1 --result 1 --limit 1 --disk 1 --out 1 --max-usd 1 --market 1}
+        --instance-type 1 --save-cache 1 --issue 1 --dry-run 0 --command 1 --script 1 --result 1 --limit 1 --disk 1 --out 1 --max-usd 1 --market 1 --yes-on-demand 0}
     # The flags that can come more than once: a list.
     set many {--write --env --check --save-cache}
     set rest {}
@@ -260,6 +260,7 @@ proc jcode::cli::run {plan {stdin ""}} {
                 }
             }
             if {[dict exists $plan net]} { lappend body net [jcode::u::jb 1] }
+            if {[dict exists $plan yes-on-demand]} { lappend body yes_on_demand [jcode::u::jb 1] }
             return [dict get [call $st POST /api/agents [jcode::u::jo {*}$body]] id]
         }
         list {
@@ -311,6 +312,7 @@ proc jcode::cli::run {plan {stdin ""}} {
                         if {[dict exists $plan $k]} { dict set o $key [dict get $plan $k] }
                     }
                     if {[dict exists $o script]} { dict set o script [file normalize [dict get $o script]] }
+                    if {[dict exists $plan yes-on-demand]} { dict set o yes_on_demand 1 }
                     if {[dict exists $plan env]} { dict set o env [Pairs [dict get $plan env]] }
                     if {[dict exists $plan save-cache]} { dict set o save [Pairs [dict get $plan save-cache]] }
                     if {[catch {jcode::cloud::runCmd $o [file normalize [dict get $plan out]]} code]} {

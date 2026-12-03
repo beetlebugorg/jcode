@@ -36,7 +36,7 @@ namespace eval jcode::cloud {
     variable defaults {driver aws bucket "" store "" region us-east-1 instance_type c7g.2xlarge
         profile jcode-caller subnet "" security_group "" worker_role_id "" aws aws
         cache {} path {}
-        max_instances 8 day_usd 20 limit_s 7200 poll_ms 2000 reap_ms 300000 answer_s 1800
+        max_instances 8 day_usd 20 limit_s 7200 poll_ms 2000 reap_ms 300000 queue_ms 60000 answer_s 1800
         prices {c7g.2xlarge 0.12 t4g.micro 0.004 t4g.small 0.007 t4g.medium 0.014}
         prices_on_demand {c7g.2xlarge 0.29 t4g.micro 0.0084 t4g.small 0.0168 t4g.medium 0.0336 c7a.8xlarge 1.642}
         market spot spot_vcpu ""
@@ -550,6 +550,27 @@ proc jcode::cloud::SpotRoom {type} {
     return ""
 }
 
+# 1 when the launch error E says that the job must wait for Spot room.
+proc jcode::cloud::waitsForRoom {e} {
+    expr {[string match "*Spot quota*" $e] || [string match "*Spot vCPU quota*" $e] || [string match "*max_instances*" $e]}
+}
+
+# Starts the queued cloud agents, oldest first, while there is room. The
+# daemon calls it after the end of each instance and each 60 s while a
+# job waits.
+proc jcode::cloud::Queue {} {
+    variable conf
+    variable queueTimer
+    if {[info exists queueTimer]} { after cancel $queueTimer; unset queueTimer }
+    set waiting 0
+    foreach id [lsort -dictionary [jcode::agent::ids]] {
+        if {[dict get [jcode::agent::meta $id] state] ne "queued"} continue
+        if {[catch {jcode::agent::dequeue $id} ok]} { set ok 1; puts stderr "jcode: the queue: $ok" }
+        if {!$ok} { set waiting 1; break }
+    }
+    if {$waiting} { set queueTimer [after [dict get $conf queue_ms] jcode::cloud::Queue] }
+}
+
 proc jcode::cloud::Limits {type {market spot}} {
     variable conf
     set n [llength [instances]]
@@ -648,6 +669,11 @@ proc jcode::cloud::begin {id o} {
         command "" script "" result "" limit_s "" disk_gb "" market ""} $o]
     set market [expr {[dict get $o market] ne "" ? [dict get $o market] : [dict get $conf market]}]
     if {$market ni {spot on-demand spot-then-on-demand}} { error "a bad market \"$market\": use spot, on-demand, or spot-then-on-demand" }
+    # An on-demand instance costs about 3 times a Spot one: a job asks for
+    # it each time, also when the config names it.
+    if {$market ne "spot" && !([dict exists $o yes_on_demand] && [string is true -strict [dict get $o yes_on_demand]])} {
+        error "the market $market needs --yes-on-demand: an on-demand instance costs about 3 times a Spot one"
+    }
     set cmd [dict get $o command]
     set disk [dict get $o disk_gb]
     if {$disk ne "" && (![string is integer -strict $disk] || $disk < 8 || $disk > 2000)} { error "a bad disk size: $disk (8 to 2000 GB)" }
@@ -678,7 +704,12 @@ proc jcode::cloud::begin {id o} {
     set deadline [expr {[clock seconds] + $limit}]
     try {
         # The job first: a failure here starts no instance.
-        exec git -C $dir bundle create $tmp/repo.bundle HEAD 2>@1
+        # A restart carries the branch of the earlier run, with its WIP commit.
+        if {[dict exists $o start] && [dict get $o start] ne ""} {
+            exec git -C $dir bundle create $tmp/repo.bundle HEAD refs/heads/jcode/$id 2>@1
+        } else {
+            exec git -C $dir bundle create $tmp/repo.bundle HEAD 2>@1
+        }
         file copy [file join $src main.tcl] $tmp/src/main.tcl
         foreach f [glob -directory [file join $src lib] *.tcl] { file copy $f $tmp/src/lib/[file tail $f] }
         exec tar czf $tmp/src.tgz -C $tmp/src main.tcl lib 2>@1
@@ -690,6 +721,7 @@ proc jcode::cloud::begin {id o} {
             env [ztcl::json object {*}[concat {*}[lmap {k v} [expr {[dict exists $o env] ? [dict get $o env] : {}}] { list $k [jcode::u::js $v] }]]] \
             answer_s [jcode::u::jn [dict get $conf answer_s]] deadline [jcode::u::jn $deadline] \
             command [jcode::u::js $cmd] result [jcode::u::js [dict get $o result]] \
+            start [jcode::u::js [expr {[dict exists $o start] ? [dict get $o start] : ""}]] \
             max_usd [jcode::u::js [expr {[dict exists $o max_usd] ? [dict get $o max_usd] : ""}]] \
             price [ztcl::json object {*}[concat {*}[lmap {k v} [expr {[dict exists $o price] ? [dict get $o price] : {}}] { list $k [jcode::u::jn $v] }]]] \
             cache [jcode::u::jl [lmap c [Caches $o] { jcode::u::jo name [jcode::u::js [dict get $c name]] dir [jcode::u::js [dict get $c dir]] }]] \
@@ -770,6 +802,12 @@ proc jcode::cloud::Mirror {id} {
             file delete $tf
             jcode::agent::mirror $id $entries
         }
+        # The stop of an interrupted job is not its end: it starts again.
+        if {[dict exists $r state] && [dict get $r state] eq "stopped"} {
+            set it [file join [Tmp] $tag-int]
+            if {[get $store $p/interrupted $it]} { dict unset r state; dict unset r reason }
+            file delete $it
+        }
         jcode::agent::remote $id $r
     }
     # The heartbeat of the worker: each 30 s while the job runs.
@@ -811,7 +849,14 @@ proc jcode::cloud::Mirror {id} {
 # The end of a job: the commits as the branch jcode/ID, the cost of the
 # instance, and its termination. The bucket deletes the job after 1 day.
 proc jcode::cloud::Finish {id} {
+    variable Finished
     set m [jcode::agent::meta $id]
+    # Once for each job: a second poll of an ended job does nothing.
+    if {[info exists Finished([dict get $m job])]} return
+    set Finished([dict get $m job]) 1
+    set t [file join [Tmp] [string map {: -} [dict get $m job]]-int]
+    set interrupted [get [Store] jobs/[dict get $m job]/out/interrupted $t]
+    file delete $t
     set b [file join [Tmp] [string map {: -} [dict get $m job]].bundle]
     set note ""
     if {[get [Store] jobs/[dict get $m job]/out/result.bundle $b]} {
@@ -839,6 +884,11 @@ proc jcode::cloud::Finish {id} {
     }
     catch {terminate [dict get $m instance]}
     set secs [expr {[clock seconds] - [dict get $m launched]}]
+    if {$interrupted && [string match "*on the branch*" $note]} {
+        set start [string trim [exec git -C [dict get $m dir] rev-parse refs/heads/jcode/$id]]
+        jcode::agent::restart $id $start [Usd [dict get $m instance_type] $secs [dict get $m market]]
+        return
+    }
     jcode::agent::cloudEnd $id "" "$note; the instance ran [expr {($secs + 59) / 60}] min" [Usd [dict get $m instance_type] $secs [dict get $m market]]
 }
 
@@ -899,7 +949,8 @@ proc jcode::cloud::worker {store job dir} {
     if {[dict get $j user_name] eq "" || [dict get $j user_email] eq ""} { error "the job has no git identity" }
     exec git -C $work config user.name [dict get $j user_name]
     exec git -C $work config user.email [dict get $j user_email]
-    exec git -C $work checkout --quiet -B jcode-work [dict get $j base] 2>@1
+    set from [expr {[dict exists $j start] && [dict get $j start] ne "" ? [dict get $j start] : [dict get $j base]}]
+    exec git -C $work checkout --quiet -B jcode-work $from 2>@1
     set jcode::provider::region [dict get $j region]
     jcode::agent::init [file join $dir state]
     set id [jcode::agent::start [dict create model [dict get $j model] dir $work brief [dict get $j brief] level none \
@@ -913,7 +964,7 @@ proc jcode::cloud::worker {store job dir} {
     set setupS [expr {([clock milliseconds] - $::jcode::cloud::workerStart) / 1000.0}]
     jcode::u::spit $dir/timing.json [jcode::u::jo setup_s [jcode::u::jn [format %.1f $setupS]] cache_s [jcode::u::jn [format %.1f $cacheS]] ready [jcode::u::jn [clock seconds]]]
     put $store jobs/$job/out/timing.json $dir/timing.json
-    variable W [dict create store $store job $job dir $dir id $id inbox 0 interrupts 0 stopped 0 sent "" last running since [clock seconds] j $j beat 0]
+    variable W [dict create store $store job $job dir $dir id $id inbox 0 interrupts 0 stopped 0 interrupted 0 sent "" last running since [clock seconds] j $j beat 0]
     after 0 jcode::cloud::WorkTick
     vwait ::jcode::cloud::workDone
     Result
@@ -921,6 +972,23 @@ proc jcode::cloud::worker {store job dir} {
 
 # Each 2 s: read the inbox and the controls of the daemon, and put the
 # transcript and the meta when they changed.
+# 1 when the instance has the notice of a Spot interruption. IMDSv2: a
+# token, then the key spot/instance-action, which exists only after the
+# notice. The fake driver reads the file `interrupt` of the job folder.
+proc jcode::cloud::SpotNotice {} {
+    variable W
+    variable spotCheck
+    if {[string match fake:* [dict get $W store]]} { return [file exists [file join [dict get $W dir] interrupt]] }
+    set now [clock seconds]
+    if {[info exists spotCheck] && $now - $spotCheck < 5} { return 0 }
+    set spotCheck $now
+    if {[catch {
+        set tok [exec curl -s -m 2 -X PUT -H "X-aws-ec2-metadata-token-ttl-seconds: 60" http://169.254.169.254/latest/api/token]
+        exec curl -s -f -m 2 -H "X-aws-ec2-metadata-token: $tok" http://169.254.169.254/latest/meta-data/spot/instance-action
+    }]} { return 0 }
+    return 1
+}
+
 proc jcode::cloud::WorkTick {} {
     variable W
     set store [dict get $W store]
@@ -947,6 +1015,14 @@ proc jcode::cloud::WorkTick {} {
                 dict incr W interrupts
                 jcode::agent::interrupt $id
             }
+        }
+        # The 2-minute notice of a Spot interruption: stop the agent, and
+        # the result keeps its work as a WIP commit.
+        if {![dict get $W stopped] && [SpotNotice]} {
+            dict set W stopped 1
+            dict set W interrupted 1
+            putText $store $p/out/interrupted [clock seconds]
+            jcode::agent::stop $id
         }
         if {[clock seconds] - [dict get $W beat] >= 30} {
             jcode::u::spit $dir/beat [clock seconds]

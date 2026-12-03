@@ -102,6 +102,6 @@ foreach f $files {
         puts "FAIL [file tail $f]: $e\n$::errorInfo"
     }
 }
-catch {file delete -force $::tmpRoot}
+if {![info exists ::env(JCODE_KEEP)]} { catch {file delete -force $::tmpRoot} }
 puts "tests: $::passed passed, $::failed failed, $::skipped skipped"
 exit [expr {$::failed > 0}]

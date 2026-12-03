@@ -209,7 +209,7 @@ proc jcode::daemon::Api {req} {
         }
         if {$m eq "POST"} {
             set o [dict filter $body script {k v} { expr {$k in {model dir brief level net run max_turns max_tokens max_out
-                idle_timeout exec_timeout mem write env checks base instance_type save max_usd market}} }]
+                idle_timeout exec_timeout mem write env checks base instance_type save max_usd market yes_on_demand}} }]
             # The price of the model, for a cap in USD (max_usd).
             if {[dict exists $o model] && [dict exists $config prices [dict get $o model]]} {
                 dict set o price [dict get $config prices [dict get $o model]]
@@ -282,7 +282,7 @@ proc jcode::daemon::Read {ch id since wait} {
 # Replies when the agent needs input or ends, or after T seconds.
 proc jcode::daemon::Wait {ch id t {timedOut 0}} {
     set m [jcode::agent::meta $id]
-    if {[dict get $m state] ne "running" || $timedOut || $t == 0} {
+    if {[dict get $m state] ni {running queued} || $timedOut || $t == 0} {
         return [Json $ch 200 [jcode::u::jo timeout [jcode::u::jb $timedOut] agent [Meta $id]]]
     }
     Hold $ch $id $t [list jcode::daemon::Wait $ch $id $t] [list jcode::daemon::Wait $ch $id 0 1]

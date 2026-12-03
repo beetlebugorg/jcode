@@ -164,8 +164,43 @@ set jcode::cloud::conf ""
 
 test cloud-market {the vCPU of a type, and the markets of a job} -body {
     set e [catch {jcode::cloud::begin x {dir . market cheap}} why]
+    set od [catch {jcode::cloud::begin x {dir . market on-demand}} odwhy]
     dict set jcode::cloud::conf prices_on_demand c7a.8xlarge 1.642
     dict set jcode::cloud::conf prices t4g.medium 0.014
     list [lmap t {t4g.medium c7g.2xlarge c7a.8xlarge c7a.16xlarge} { jcode::cloud::Vcpu $t }] $e $why \
-        [jcode::cloud::Usd c7a.8xlarge 3600 on-demand] [jcode::cloud::Usd t4g.medium 3600 spot]
-} -result {{2 8 32 64} 1 {a bad market "cheap": use spot, on-demand, or spot-then-on-demand} 1.6420 0.0140}
+        [jcode::cloud::Usd c7a.8xlarge 3600 on-demand] [jcode::cloud::Usd t4g.medium 3600 spot] $od $odwhy
+} -result {{2 8 32 64} 1 {a bad market "cheap": use spot, on-demand, or spot-then-on-demand} 1.6420 0.0140 1 {the market on-demand needs --yes-on-demand: an on-demand instance costs about 3 times a Spot one}}
+
+test cloud-queue {a job past max_instances waits in the queue and starts when an instance ends; a Spot notice keeps the work as a WIP commit and starts the job again} -constraints coroutine -body {
+    set st [tmpdir cqst]
+    set store [tmpdir cqstore]
+    jcode::u::spit $st/config.json [jcode::u::jo isolation [jcode::u::js none] cloud [jcode::u::jo driver [jcode::u::js fake] \
+        store [jcode::u::js $store] poll_ms [jcode::u::jn 300] queue_ms [jcode::u::jn 1000] max_instances [jcode::u::jn 1]]]
+    set pid [exec $::ztcl --allow file,channels,exec,socket,clock,event,thread,meter \
+        --exec-env PATH=/usr/bin:/bin --exec-env HOME=$::tmpRoot --tclsh [file join $::srcRoot main.tcl] \
+        --home $::tmpRoot --runner $::ztcl serve --state $st --port 0 >& $st.log &]
+    waitFor [list file exists [file join $st port]] 20000
+    after 200
+    set f [file join [tmpdir cqfake] f.json]
+    jcode::u::spit $f {[{"text":"a","tools":[{"name":"write_file","input":{"path":"q.txt","content":"q\n"}}]},
+     {"text":"b","tools":[{"name":"run","input":{"command":"sleep 5"}}]},
+     {"text":"done","tools":[{"name":"finish","input":{"report":"ok"}}]}]}
+    set c [list --state $st --dir $::cw --model fake:$f --brief $::cbrief --isolation cloud --run all]
+    set a [jcode::cli::run [jcode::cli::parse [list start {*}$c] ""]]
+    set b [jcode::cli::run [jcode::cli::parse [list start {*}$c] ""]]
+    set sb [dict get [jcode::u::parse [jcode::u::slurp $st/agents/$b/meta.json]] state]
+    # The Spot notice of the first instance, while its agent sleeps.
+    waitFor {llength [glob -nocomplain $store/run/*/work/q.txt]} 30000
+    jcode::u::spit [file join [file dirname [lindex [glob $store/run/*/work/q.txt] 0]] .. interrupt] x
+    set w1 [jcode::cli::run [jcode::cli::parse [list wait $a --timeout 60 --state $st] ""]]
+    set w2 [jcode::cli::run [jcode::cli::parse [list wait $b --timeout 60 --state $st] ""]]
+    after 1500
+    set ma [jcode::u::parse [jcode::u::slurp $st/agents/$a/meta.json]]
+    set log [exec git -C $::cw log --format=%s main..jcode/$a]
+    exec kill $pid
+    set notes [lmap l [split [jcode::u::slurp $st/agents/$a/transcript.jsonl] \n] { if {![string match {*"note"*} $l] && ![string match {*"error"*} $l]} continue; string range $l 0 300 }]
+    if {![string match "$a done cloud*" $w1]} { return [list $w1 [join $notes \n] [string range [jcode::u::slurp $st.log] end-1500 end]] }
+    if {[dict get $ma restarts] != 1} { return [list $w1 $w2 [dict get $ma restarts] [join $notes \n] [glob -nocomplain $store/run/*/interrupt] [glob -nocomplain $store/jobs/*/out/*]] }
+    list $sb [string match "$a done cloud*" $w1] [string match "$b done cloud*" $w2] [dict get $ma restarts] \
+        [string match "*WIP: Make hello.sh*" $log] [llength [split $log \n]]
+} -result {queued 1 1 1 1 1}
