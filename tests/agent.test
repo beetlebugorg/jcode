@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# The agent loop in this process with the fake provider: the caps, a
+# question and its answer, a message while the agent runs, a stop, and a
+# restart from the state folder.
+
+proc fake {steps} {
+    set f [file join [tmpdir fake] steps.json]
+    harness::u::spit $f $steps
+    return fake:$f
+}
+
+proc state {id} { dict get [harness::agent::meta $id] state }
+proc kinds {id} { lmap e [harness::agent::read $id 0] { dict get $e kind } }
+
+set st [tmpdir state]
+harness::agent::init $st
+set w [tmpdir work]
+
+test agent-1 {the turn cap ends the agent} -body {
+    set m [fake {[{"tools":[{"name":"list_files","input":{}}]},{"tools":[{"name":"list_files","input":{}}]},{"tools":[{"name":"list_files","input":{}}]}]}]
+    set id [harness::agent::start [dict create model $m dir $w brief go max_turns 2]]
+    waitFor {expr {[state $id] ne "running"}}
+    list [state $id] [dict get [harness::agent::meta $id] reason] [dict get [harness::agent::meta $id] turns]
+} -result {ended {the cap of 2 turns is reached} 2}
+
+test agent-2 {the token cap ends the agent} -body {
+    set m [fake {[{"tools":[{"name":"list_files","input":{}}],"in":600,"out":500},{"text":"x"}]}]
+    set id [harness::agent::start [dict create model $m dir $w brief go max_tokens 1000]]
+    waitFor {expr {[state $id] ne "running"}}
+    list [state $id] [dict get [harness::agent::meta $id] reason]
+} -result {ended {the cap of 1000 tokens is reached}}
+
+test agent-3 {a question waits for the answer, and the answer goes to the model as the tool result} -body {
+    set m [fake {[{"tools":[{"name":"ask_coordinator","input":{"question":"Red or blue?"}}]},{"text":"ok"}]}]
+    set id [harness::agent::start [dict create model $m dir $w brief go]]
+    waitFor {expr {[state $id] ne "running"}}
+    set q [dict get [harness::agent::meta $id] question]
+    harness::agent::send $id blue
+    waitFor {expr {[state $id] ne "running"}}
+    set msgs [harness::u::slurp [file join $st agents $id messages.jsonl]]
+    list $q [state $id] [regexp {"toolUseId":"f0_1","content":\[."text":"The answer of the coordinator: blue"} $msgs] [kinds $id]
+} -result {{Red or blue?} waiting 1 {brief ask user agent}}
+
+test agent-4 {a message while the agent runs goes with the next tool results} -body {
+    set m [fake {[{"tools":[{"name":"list_files","input":{}}],"delay":300},{"text":"seen"}]}]
+    set id [harness::agent::start [dict create model $m dir $w brief go]]
+    harness::agent::send $id "also this"
+    waitFor {expr {[state $id] ne "running"}}
+    set msgs [harness::u::slurp [file join $st agents $id messages.jsonl]]
+    list [state $id] [string match {*A message of the coordinator: also this*} $msgs]
+} -result {waiting 1}
+
+test agent-5 {the run tool is off by default} -body {
+    set m [fake {[{"tools":[{"name":"run","input":{"command":"touch made"}}]},{"text":"x"}]}]
+    set id [harness::agent::start [dict create model $m dir $w brief go]]
+    waitFor {expr {[state $id] ne "running"}}
+    list [file exists $w/made] [dict get [lindex [harness::agent::read $id 0] 2] text]
+} -result {0 {fail: error: the run tool is off for this agent}}
+
+test agent-6 {a stop ends a long command} -body {
+    set m [fake {[{"tools":[{"name":"run","input":{"command":"sleep 30"}}]}]}]
+    set id [harness::agent::start [dict create model $m dir $w brief go run all]]
+    waitFor {expr {[llength [harness::agent::read $id 0]] >= 2 && [string match tool* [dict get [lindex [harness::agent::read $id 0] end] kind]]}}
+    set t0 [clock milliseconds]
+    harness::agent::stop $id
+    list [state $id] [expr {[clock milliseconds] - $t0 < 2000}] [catch {harness::agent::send $id more} e] $e
+} -result {stopped 1 1 {the agent a6 is stopped}}
+
+test agent-7 {a model error waits, and a send tries again} -body {
+    set m [fake {[{"error":"throttled"},{"text":"back"}]}]
+    set id [harness::agent::start [dict create model $m dir $w brief go]]
+    waitFor {expr {[state $id] ne "running"}}
+    set r1 [dict get [harness::agent::meta $id] reason]
+    harness::agent::send $id again
+    waitFor {expr {[state $id] ne "running"}}
+    list $r1 [state $id] [dict get [lindex [harness::agent::read $id 0] end] text]
+} -result {{the model call failed: send a text to try again} waiting back}
+
+test agent-8 {a start with no folder or a bad level fails, and makes no agent} -body {
+    set n [llength [harness::agent::ids]]
+    list [catch {harness::agent::start [dict create model fake:x dir $w/none brief go]} e1] $e1 \
+        [catch {harness::agent::start [dict create model fake:x dir $w brief go level cloud]} e2] $e2 \
+        [expr {[llength [harness::agent::ids]] == $n}]
+} -result [list 1 "no folder $w/none" 1 {no isolation level "cloud": use one of none, process, vm} 1]
+
+test agent-9 {a restart keeps each agent and its transcript, and a running agent waits} -body {
+    set m [fake {[{"tools":[{"name":"list_files","input":{}}],"delay":5000}]}]
+    set id [harness::agent::start [dict create model $m dir $w brief go]]
+    set before [llength [harness::agent::read $id 0]]
+    # A new init of the same folder, as at the start of a new daemon.
+    rename [harness::agent::Co $id] {}
+    array unset harness::agent::A
+    array unset harness::agent::Iso
+    harness::agent::init $st
+    list [llength [harness::agent::ids]] [state $id] [dict get [harness::agent::meta $id] reason] \
+        [expr {[llength [harness::agent::read $id 0]] == $before + 1}]
+} -result {8 waiting {the daemon restarted} 1}
+
+test agent-10 {after a restart, a send goes on from the messages} -body {
+    set id a8
+    harness::agent::send $id "go on"
+    waitFor {expr {[state $id] ne "running"}}
+    set msgs [split [string trim [harness::u::slurp [file join $st agents $id messages.jsonl]]] \n]
+    list [state $id] [string match {*go on*} [lindex $msgs 0]] [string match {*"role":"assistant"*} [lindex $msgs end]]
+} -result {waiting 1 1}

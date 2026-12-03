@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# The isolation levels that this host gives. Each test of a level runs
+# only when `check` finds the level. The test of the level vm checks
+# that a start fails with the reason when the host has no guest image.
+
+set ::have(process) [expr {[harness::isolate::check process] eq ""}]
+set ::have(noVm) [expr {[harness::isolate::check vm] ne ""}]
+
+proc runIn {h cmd} {
+    set ::isoDone ""
+    coroutine isoco apply {{h cmd} { set ::isoDone [harness::isolate::run $h $cmd] }} $h $cmd
+    waitFor {expr {$::isoDone ne ""}} 60000
+    list [dict get $::isoDone code] [string trim [dict get $::isoDone output]]
+}
+
+set w [tmpdir iso]
+set out [tmpdir iso-out]
+set wroot [harness::paths::root $w]
+
+test isolate-1 {the level none writes outside the work folder: it is no sandbox} -body {
+    set h [harness::isolate::open none $wroot 0 all]
+    runIn $h "echo x > [list $out/none.txt]; cat [list $out/none.txt]"
+} -result {0 x}
+
+test isolate-2 {process: a write in the work folder works, and a write outside fails} -constraints process -body {
+    set h [harness::isolate::open process $wroot 0 all]
+    set a [runIn $h "echo in > in.txt && cat in.txt"]
+    set b [runIn $h "echo x > [list $out/p.txt]"]
+    harness::isolate::close $h
+    list $a [expr {[lindex $b 0] != 0}] [string match {*Permission denied*} [lindex $b 1]] [file exists $out/p.txt]
+} -result {{0 in} 1 1 0}
+
+# A listener of this process on 127.0.0.1 is the target of the network test.
+set ::lsock [socket -server {apply {{ch a p} { puts $ch hello; close $ch }}} -myaddr 127.0.0.1 0]
+set ::lport [lindex [fconfigure $::lsock -sockname] 2]
+set ::nettest "exec 3<>/dev/tcp/127.0.0.1/$::lport && echo connected"
+
+test isolate-3 {process: with the network off, a TCP connection fails} -constraints process -body {
+    set h [harness::isolate::open process $wroot 0 all]
+    set r [runIn $h [list bash -c $::nettest]]
+    harness::isolate::close $h
+    list [expr {[lindex $r 0] != 0}] [string match *connected* [lindex $r 1]]
+} -result {1 0}
+
+test isolate-4 {process: a program past the memory limit ends} -constraints process -body {
+    set h [harness::isolate::open process $wroot 0 all]
+    set r [runIn $h {python3 -c "b = bytearray(700 * 1024 * 1024); print('alloc ok')"}]
+    harness::isolate::close $h
+    list [lindex $r 0] [string match {*alloc ok*} [lindex $r 1]]
+} -result {137 0}
+
+test isolate-5 {process: an allow list still holds in the sandbox} -constraints process -body {
+    set h [harness::isolate::open process $wroot 0 {ls}]
+    set r [runIn $h "rm -rf ."]
+    harness::isolate::close $h
+    set r
+} -result {126 {error: the run tool of this agent allows only: ls}}
+
+test isolate-6 {vm: with no guest image the open fails with the reason, and names no weaker level} -constraints noVm -body {
+    list [catch {harness::isolate::open vm $wroot 0 all} e] [regexp {image|capability|ztcl::vm} $e]
+} -result {1 1}
+
+test isolate-7 {an unknown level is refused} -body {
+    harness::isolate::check cloud
+} -result {no isolation level "cloud": use one of none, process, vm}
+
+close $::lsock
