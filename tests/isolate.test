@@ -130,7 +130,7 @@ test isolate-14 {process: the idle time sees the output of the thread, and ends 
     set a [runIn $h {for i in 1 2 3; do echo $i; sleep 1; done; echo ok}]
     set b [runIn $h {sleep 58 & sleep 58}]
     after 300
-    set r [list $a [lindex $b 0] [string match "*no output for 2 s*" [lindex $b 1]] [sleepers 58] [glob -nocomplain $s/*]]
+    set r [list $a [lindex $b 0] [string match "*no output for 2 s*" [lindex $b 1]] [sleepers 58] [glob -nocomplain $s/*.out]]
     harness::isolate::close $h
     set r
 } -result {{0 {1
@@ -175,3 +175,13 @@ test isolate-18 {a message of the shell names "sh", not the marker of the comman
     set h [harness::isolate::open none $wroot 0 all]
     runIn $h {./no-such-program}
 } -match glob -result {127 {sh: *no-such-program*}}
+
+test isolate-19 {process: TMPDIR is a writable folder of the scratch folder} -constraints process -body {
+    set sc [tmpdir iso-scratch]
+    set h [harness::isolate::open process $wroot 0 all [dict create scratch $sc]]
+    set r [runIn $h {d=$(mktemp -d) && echo ok > "$d/f" && cat "$d/f" && case "$d" in "$TMPDIR"/*) echo inside;; esac}]
+    harness::isolate::close $h
+    set r
+} -result {0 {ok
+inside}}
+

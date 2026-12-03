@@ -80,6 +80,13 @@ proc harness::isolate::open {level dir net mode {opts {}}} {
     if {$why ne ""} { error $why }
     set o [dict merge {write {} env {} mem "" scratch "" idle 0 limit 0} $opts]
     set h [dict merge $o [dict create level $level dir $dir net $net mode $mode key h[incr seq]]]
+    # At the level process, /tmp is not writable: TMPDIR names a folder
+    # of the scratch folder.
+    if {$level eq "process" && [dict get $h scratch] ne "" && ![dict exists $h env TMPDIR]} {
+        set tmp [file join [dict get $h scratch] tmp]
+        file mkdir $tmp
+        dict set h env TMPDIR $tmp
+    }
     if {$level eq "process"} {
         variable T
         set T([dict get $h key]) [NewThread $h]
