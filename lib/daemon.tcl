@@ -209,7 +209,12 @@ proc jcode::daemon::Api {req} {
         }
         if {$m eq "POST"} {
             set o [dict filter $body script {k v} { expr {$k in {model dir brief level net run max_turns max_tokens max_out
-                idle_timeout exec_timeout mem write env checks base instance_type save}} }]
+                idle_timeout exec_timeout mem write env checks base instance_type save max_usd}} }]
+            # The price of the model, for a cap in USD (max_usd).
+            if {[dict exists $o model] && [dict exists $config prices [dict get $o model]]} {
+                dict set o price [dict get $config prices [dict get $o model]]
+            }
+            if {![dict exists $o max_usd] && [dict exists $config max_usd]} { dict set o max_usd [dict get $config max_usd] }
             set o [dict merge [dict create level [dict get $config isolation] max_turns [dict get $config max_turns] \
                 max_tokens [dict get $config max_tokens] max_out [dict get $config max_out] \
                 idle_timeout [dict get $config idle_timeout] exec_timeout [dict get $config exec_timeout] mem [dict get $config mem]] $o]

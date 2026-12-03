@@ -260,3 +260,12 @@ test agent-23 {a reply that stops at the output cap with no text and no tool cal
     list [state $id] [llength $notes] [string match "*cap of 1000 tokens*the next call has 2000" [lindex $notes 0]] \
         [string match "*cap of 2000 tokens*the next call has 4000" [lindex $notes 1]] [dict get [jcode::agent::meta $id] nudges]
 } -result {done 2 1 1 0}
+
+test agent-2c {the cap in USD counts each kind of token at its price, and needs a price} -body {
+    set m [fake {[{"tools":[{"name":"list_files","input":{}}],"in":1000,"out":1000,"cache_read":100000,"cache_write":1000},{"text":"x"}]}]
+    set id [jcode::agent::start [dict create model $m dir $w brief go max_usd 0.005 \
+        price {in 1.10 out 3.30 cache_read 0.033 cache_write 1.375}]]
+    waitFor {expr {[state $id] ne "running"}}
+    set e [catch {jcode::agent::start [dict create model $m dir $w brief go max_usd 1]} why]
+    list [state $id] [dict get [jcode::agent::meta $id] reason] $e $why
+} -result {capped {the cap of 0.005 USD is reached (0.0091 USD)} 1 {max_usd needs a price of the model in config.json (prices)}}

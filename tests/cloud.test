@@ -87,7 +87,7 @@ test cloud-3 {a job runs on a fake instance: the question, the answer, the repor
     list $id [string match "a1 asks cloud *Also a --help?" $w1] [string match "a1 running cloud*" $s] [string match "a1 done cloud*" $w2] \
         [string match "*note: cloud: the instance fake-*report: hello.sh takes a name*" $r] [regexp {note: cloud: the commits of the agent are on the branch jcode/a1; the agent started \d+ s after the launch \(the worker [0-9.]+ s, the caches [0-9.]+ s\)} $r] \
         $log [string match {*${1:-world}*} $file] [ccli cloud ls] $who $jenv
-} -result {a1 1 1 1 1 1 {jcode a1: Make hello.sh take a name.
+} -result {a1 1 1 1 1 1 {WIP: Make hello.sh take a name.
 init} 1 {no instance} {Test Person/test@example.org} {JTEST yes}}
 
 test cloud-4 {a work folder with changes that are not committed is refused, and starts no instance} -body {

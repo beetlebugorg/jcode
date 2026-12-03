@@ -22,7 +22,7 @@ proc jcode::cli::usage {} {
   %P start --dir D --model M --brief FILE [--isolation none|process|vm|cloud] [--net]
         [--run off|all|WORD,WORD] [--max-turns N] [--max-tokens N] [--max-out N]
         [--idle-timeout S] [--exec-timeout S] [--mem SIZE] [--write PATH]... [--env K=V]...
-        [--check NAME=COMMAND]... [--clone URL|PATH --branch NAME [--seed-cache DIR]] [--instance-type T] [--save-cache NAME=DIR]...
+        [--check NAME=COMMAND]... [--clone URL|PATH --branch NAME [--seed-cache DIR]] [--instance-type T] [--save-cache NAME=DIR]... [--max-usd N]
   %P list                               the agents, one line each
   %P send ID TEXT...                    a message to the agent (TEXT - reads stdin)
   %P read ID [--since N] [--full] [--json]  the new transcript entries
@@ -55,7 +55,7 @@ proc jcode::cli::parse {argv home} {
     set flags {--port 1 --bind 1 --dir 1 --model 1 --brief 1 --isolation 1 --net 0 --run 1
         --max-turns 1 --max-tokens 1 --max-out 1 --since 1 --full 0 --json 0 --timeout 1 --state 1 --home 1
         --idle-timeout 1 --exec-timeout 1 --mem 1 --write 1 --env 1 --check 1 --clone 1 --branch 1 --seed-cache 1
-        --instance-type 1 --save-cache 1 --issue 1 --dry-run 0 --command 1 --script 1 --result 1 --limit 1 --disk 1 --out 1}
+        --instance-type 1 --save-cache 1 --issue 1 --dry-run 0 --command 1 --script 1 --result 1 --limit 1 --disk 1 --out 1 --max-usd 1}
     # The flags that can come more than once: a list.
     set many {--write --env --check --save-cache}
     set rest {}
@@ -252,7 +252,7 @@ proc jcode::cli::run {plan {stdin ""}} {
                     lappend body $key [ztcl::json object {*}[concat {*}[lmap {a b} $d { list $a [jcode::u::js $b] }]]]
                 }
             }
-            foreach {k key} {isolation level run run max-turns max_turns max-tokens max_tokens max-out max_out instance-type instance_type} {
+            foreach {k key} {isolation level run run max-turns max_turns max-tokens max_tokens max-out max_out instance-type instance_type max-usd max_usd} {
                 if {[dict exists $plan $k]} {
                     set v [dict get $plan $k]
                     if {$k eq "run" && $v ni {off all}} { set v [join [split $v ,] " "] }

@@ -624,6 +624,8 @@ proc jcode::cloud::begin {id o} {
             env [ztcl::json object {*}[concat {*}[lmap {k v} [expr {[dict exists $o env] ? [dict get $o env] : {}}] { list $k [jcode::u::js $v] }]]] \
             answer_s [jcode::u::jn [dict get $conf answer_s]] deadline [jcode::u::jn $deadline] \
             command [jcode::u::js $cmd] result [jcode::u::js [dict get $o result]] \
+            max_usd [jcode::u::js [expr {[dict exists $o max_usd] ? [dict get $o max_usd] : ""}]] \
+            price [ztcl::json object {*}[concat {*}[lmap {k v} [expr {[dict exists $o price] ? [dict get $o price] : {}}] { list $k [jcode::u::jn $v] }]]] \
             cache [jcode::u::jl [lmap c [Caches $o] { jcode::u::jo name [jcode::u::js [dict get $c name]] dir [jcode::u::js [dict get $c dir]] }]] \
             save [jcode::u::jl [lmap c [Saves $o] { jcode::u::jo name [jcode::u::js [dict get $c name]] dir [jcode::u::js [dict get $c dir]] }]]] 0o600
         try { set inst [Launch $type $deadline] } finally { set disk "" }
@@ -837,7 +839,8 @@ proc jcode::cloud::worker {store job dir} {
     set id [jcode::agent::start [dict create model [dict get $j model] dir $work brief [dict get $j brief] level none \
         run [dict get $j run] max_turns [dict get $j max_turns] max_tokens [dict get $j max_tokens] \
         max_out [dict get $j max_out] idle_timeout 0 exec_timeout [dict get $j exec_timeout] \
-        env [expr {[dict exists $j env] ? [dict get $j env] : {}}]]]
+        env [expr {[dict exists $j env] ? [dict get $j env] : {}}] \
+        max_usd [expr {[dict exists $j max_usd] ? [dict get $j max_usd] : ""}] price [expr {[dict exists $j price] ? [dict get $j price] : {}}]]]
     # On the instance a command with no output is not stopped (a build or
     # a check is often silent): the worker puts a heartbeat, and the hard
     # limit of the command (exec_timeout) and of the instance stay.
@@ -905,6 +908,23 @@ proc jcode::cloud::WorkTick {} {
 
 # The end of the job: commit the changes, put the bundle of the commits
 # after the base, the last transcript and meta, and `end`.
+# The text of the commit of the work that the agent did not commit: it
+# is marked WIP, and its body is a note of 5 lines on the state, so that
+# a second run or a reviewer can go on.
+proc jcode::cloud::WipText {id title} {
+    set m [jcode::agent::meta $id]
+    set last ""
+    foreach e [jcode::agent::read $id 0] { if {[dict get $e kind] eq "tool"} { set last [dict get $e text] } }
+    set report [dict get $m report]
+    set lines [list "WIP: $title" "" \
+        "State: [dict get $m state]: [dict get $m reason]" \
+        "Turns: [dict get $m turns] of [dict get $m max_turns]; tokens: [dict get $m tokens]; model USD: [format %.4f [jcode::agent::Usd $m]]" \
+        "Last tool call: [jcode::u::line $last 160]" \
+        "Report: [expr {$report eq "" ? "none" : [jcode::u::line $report 200]}]" \
+        "Next: read the diff of this commit and the transcript of the job, and go on from there."]
+    join $lines \n
+}
+
 proc jcode::cloud::Result {} {
     variable W
     set store [dict get $W store]
@@ -928,7 +948,7 @@ proc jcode::cloud::Result {} {
             }
         }
         set first [lindex [split [dict get $W j brief] \n] 0]
-        exec git -C $work commit --quiet -m "jcode [dict get $W j id]: [string range $first 0 60]" 2>@1
+        exec git -C $work commit --quiet -m [WipText $id [string range $first 0 60]] 2>@1
     }
     if {[string trim [exec git -C $work rev-list $base..HEAD]] ne ""} {
         exec git -C $work bundle create $dir/result.bundle $base..HEAD 2>@1

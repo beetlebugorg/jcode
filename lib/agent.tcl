@@ -44,7 +44,7 @@ namespace eval jcode::agent {
         max_out int in int out int cache_read int cache_write int created int updated int seq int
         nudges int model_ms int tool_ms int idle_ms int paused int idle_timeout int exec_timeout int mem string
         write string env string checks string base string
-        job string instance string instance_type string launched int deadline int instance_usd string interrupts int saves string rseq int}}
+        job string instance string instance_type string launched int deadline int instance_usd string interrupts int saves string rseq int max_usd string price string}}
     variable resumable {asks done stalled failed}
     # The retries of a model call that failed in a way that can pass
     # (throttling, a server error, the network), with a wait of
@@ -54,7 +54,7 @@ namespace eval jcode::agent {
     # The most output tokens of one call when a reply stops at the cap.
     variable outLimit 32000
     variable defaults {level none net 0 run off max_turns 40 max_tokens 400000 max_out 4096
-        idle_timeout 300 exec_timeout 1800 mem "" write {} env {} checks {} base ""}
+        idle_timeout 300 exec_timeout 1800 mem "" write {} env {} checks {} base "" max_usd "" price {}}
 }
 
 proc jcode::agent::Dir {id} {
@@ -85,7 +85,7 @@ proc jcode::agent::init {stateRoot} {
         }
         set A($id) [dict merge {cache_read 0 cache_write 0 report "" updated 0 nudges 0 model_ms 0 tool_ms 0 idle_ms 0 paused 0
             idle_timeout 300 exec_timeout 1800 mem "" write {} env {} checks {} base ""
-            job "" instance "" instance_type "" launched 0 deadline 0 instance_usd "" interrupts 0 saves {} rseq 0} $m]
+            job "" instance "" instance_type "" launched 0 deadline 0 instance_usd "" interrupts 0 saves {} rseq 0 max_usd "" price {}} $m]
         # The states of version 0.
         switch [dict get $A($id) state] {
             waiting { dict set A($id) state [expr {[dict get $A($id) question] ne "" ? "asks" : "stalled"}] }
@@ -213,6 +213,10 @@ proc jcode::agent::start {opts} {
     foreach k {idle_timeout exec_timeout} {
         if {![string is integer -strict [dict get $o $k]] || [dict get $o $k] < 0} { error "$k must be a number of seconds, 0 or more" }
     }
+    if {[dict get $o max_usd] ne "" && (![string is double -strict [dict get $o max_usd]] || [dict get $o max_usd] <= 0)} {
+        error "max_usd must be a number above 0"
+    }
+    if {[dict get $o max_usd] ne "" && ![dict exists [dict get $o price] out]} { error "max_usd needs a price of the model in config.json (prices)" }
     if {[dict get $o mem] ne "" && (![string is integer -strict [dict get $o mem]] || [dict get $o mem] < 1)} { error "mem must be a number of bytes" }
     if {[catch {dict size [dict get $o env]}] || [catch {dict size [dict get $o checks]}]} { error "env and checks must be dicts" }
     dict for {k v} [dict get $o env] { if {![regexp {^[A-Za-z_][A-Za-z0-9_]*$} $k]} { error "a bad variable name \"$k\"" } }
@@ -236,7 +240,8 @@ proc jcode::agent::start {opts} {
         max_turns [dict get $o max_turns] tokens 0 max_tokens [dict get $o max_tokens] \
         max_out [dict get $o max_out] in 0 out 0 cache_read 0 cache_write 0 created [jcode::u::now] \
         updated [jcode::u::now] seq 0 nudges 0 model_ms 0 tool_ms 0 idle_ms 0 paused 0 \
-        job "" instance "" instance_type "" launched 0 deadline 0 instance_usd "" interrupts 0 saves {} rseq 0]
+        job "" instance "" instance_type "" launched 0 deadline 0 instance_usd "" interrupts 0 saves {} rseq 0 \
+        max_usd [dict get $o max_usd] price [dict get $o price]]
     foreach k {idle_timeout exec_timeout mem write env checks base} { dict set A($id) $k [dict get $o $k] }
     set M($id) {}
     set Iso($id) $iso
@@ -269,7 +274,8 @@ proc jcode::agent::StartCloud {o dir} {
         idle_timeout [dict get $o idle_timeout] exec_timeout [dict get $o exec_timeout] mem "" write {} env {} checks {} \
         base [dict get $c base] job [dict get $c job] instance [dict get $c instance] instance_type [dict get $c instance_type] \
         launched [dict get $c launched] deadline [dict get $c deadline] instance_usd "" interrupts 0 \
-        saves [expr {[dict exists $o save] ? [dict keys [dict get $o save]] : {}}] rseq 0]
+        saves [expr {[dict exists $o save] ? [dict keys [dict get $o save]] : {}}] rseq 0 \
+        max_usd [dict get $o max_usd] price [dict get $o price]]
     set M($id) {}
     jcode::u::spit [file join [Dir $id] brief.txt] [dict get $o brief] 0o600
     SaveMeta $id
@@ -476,6 +482,16 @@ proc jcode::agent::interrupt {id} {
 }
 
 proc jcode::agent::End {id reason} { Finish $id capped $reason }
+
+# The USD of the model calls of the meta M at its price: a dict in, out,
+# cache_read, and cache_write, in USD for each 1M tokens.
+proc jcode::agent::Usd {m} {
+    set usd 0.0
+    foreach k {in out cache_read cache_write} {
+        if {[dict exists $m price $k]} { set usd [expr {$usd + [dict get $m $k] * double([dict get $m price $k]) / 1e6}] }
+    }
+    return $usd
+}
 
 proc jcode::agent::Finish {id state reason} {
     variable A
@@ -688,6 +704,10 @@ proc jcode::agent::Run {id input {why ""}} {
             }
             if {[dict get $m tokens] >= [dict get $m max_tokens]} {
                 End $id "the cap of [dict get $m max_tokens] tokens is reached"
+                return
+            }
+            if {[dict get $m max_usd] ne "" && [Usd $m] >= [dict get $m max_usd]} {
+                End $id "the cap of [dict get $m max_usd] USD is reached ([format %.4f [Usd $m]] USD)"
                 return
             }
             set req [dict create system $system messages $M($id) \
