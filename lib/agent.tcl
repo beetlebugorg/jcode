@@ -765,6 +765,27 @@ proc jcode::agent::AddUser {id input {why ""}} {
 # a coroutine from the event loop inside such a catch ends the process.
 # So the loop has no catch around it. An error of the loop goes to
 # `bgerror`, and Reap ends each running agent whose loop is gone.
+# The output cap of the model calls of the meta M: {first limit}. A reply
+# that stops at the cap with no text and no tool call gets twice the cap
+# on the next call, up to the limit. Ergo starts at 8192 and goes up
+# once, to 16384: a larger cap paid for reasoning with no result.
+proc jcode::agent::Caps {m} {
+    variable outLimit
+    set out [dict get $m max_out]
+    if {[string match *ergo* [dict get $m model]]} { return [list [expr {max(8192, $out)}] 16384] }
+    list $out [expr {max($outLimit, $out)}]
+}
+
+# The guards against a waste of money, for each run of the loop:
+# maxEmpty replies in a row with no text and no tool call stop the
+# agent (stuck); the same tool call with the same input sameNote times
+# in a row gives the agent a note, and sameStop times stops it.
+namespace eval jcode::agent {
+    variable maxEmpty 3
+    variable sameNote 3
+    variable sameStop 5
+}
+
 proc jcode::agent::Loop {id input {why ""}} {
     Run $id $input $why
 }
@@ -823,7 +844,12 @@ proc jcode::agent::Run {id input {why ""}} {
     variable Iso
     variable Await
     variable system
-    variable outLimit
+    variable maxEmpty
+    variable sameNote
+    variable sameStop
+    set empty 0
+    set lastCall ""
+    set same 0
     while 1 {
         AddUser $id $input $why
         set why ""
@@ -845,9 +871,10 @@ proc jcode::agent::Run {id input {why ""}} {
                 End $id "the cap of [dict get $m max_usd] USD is reached ([format %.4f [Usd $m]] USD)"
                 return
             }
+            lassign [Caps $m] capFirst capLimit
             set req [dict create system $system messages $M($id) \
                 tools [jcode::tools::config [expr {[dict get $m run] ne "off"}] [dict keys [dict get $m checks]]] \
-                maxTokens [expr {min([dict get $m max_out] << $boost, max($outLimit, [dict get $m max_out]))}] turn [dict get $m turns] dir [Dir $id]]
+                maxTokens [expr {min($capFirst << $boost, $capLimit)}] turn [dict get $m turns] dir [Dir $id]]
             variable retries
             variable retryMs
             set wait $retryMs
@@ -876,11 +903,20 @@ proc jcode::agent::Run {id input {why ""}} {
                 dict incr A($id) tokens [dict get $r $k]
             }
             foreach t [dict get $r texts] { Log $id agent $t }
+            if {[llength [dict get $r uses]] == 0 && [string trim [join [dict get $r texts] ""]] eq ""} {
+                if {[incr empty] >= $maxEmpty} {
+                    Log $id note "stuck: $empty replies in a row had no text and no tool call; jcode stops the agent"
+                    End $id "stuck: $empty replies in a row had no text and no tool call"
+                    return
+                }
+            } else {
+                set empty 0
+            }
             if {[llength [dict get $r uses]] == 0} {
                 set cap [dict get $req maxTokens]
-                if {[dict get $r stop] eq "max_tokens" && [string trim [join [dict get $r texts] ""]] eq "" && $cap < $outLimit} {
+                if {[dict get $r stop] eq "max_tokens" && [string trim [join [dict get $r texts] ""]] eq "" && $cap < $capLimit} {
                     incr boost
-                    Log $id note "the reply stopped at the output cap of $cap tokens with no text and no tool call (the reasoning used the cap): the next call has [expr {min($cap * 2, $outLimit)}]"
+                    Log $id note "the reply stopped at the output cap of $cap tokens with no text and no tool call (the reasoning used the cap): the next call has [expr {min($cap * 2, $capLimit)}]"
                     SaveMeta $id
                     continue
                 }
@@ -913,6 +949,9 @@ proc jcode::agent::Run {id input {why ""}} {
                     set finished 1
                     continue
                 }
+                set call "$name [ztcl::json encode -auto $in]"
+                set same [expr {$call eq $lastCall ? $same + 1 : 1}]
+                set lastCall $call
                 Log $id tool "$name [jcode::u::line [ztcl::json encode -auto $in] 300]"
                 set t1 [clock milliseconds]
                 if {$name eq "run" && [dict get $A($id) run] eq "off"} {
@@ -922,8 +961,18 @@ proc jcode::agent::Run {id input {why ""}} {
                 }
                 dict incr A($id) tool_ms [expr {[clock milliseconds] - $t1}]
                 SaveMeta $id
+                if {$same == $sameNote} {
+                    Log $id note "loop: the same tool call with the same input $same times in a row; the agent gets a note"
+                    dict set t text "[dict get $t text]\n\nNote of jcode: this is the same call with the same input $same times in a row. It gives the same result. Change the approach, or call ask_coordinator."
+                }
                 Log $id result "[expr {[dict get $t ok] ? "ok" : "fail"}]: [dict get $t text]"
                 lappend H($id) $useId [Result $useId [dict get $t ok] [dict get $t text]]
+                if {$same >= $sameStop} break
+            }
+            if {$same >= $sameStop} {
+                Log $id note "stuck: the same tool call with the same input $same times in a row; jcode stops the agent"
+                End $id "stuck: the same tool call with the same input $same times in a row"
+                return
             }
             if {$question ne ""} {
                 SetState $id asks "the agent asks the coordinator" $question

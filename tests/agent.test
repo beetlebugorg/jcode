@@ -269,3 +269,25 @@ test agent-2c {the cap in USD counts each kind of token at its price, and needs 
     set e [catch {jcode::agent::start [dict create model $m dir $w brief go max_usd 1]} why]
     list [state $id] [dict get [jcode::agent::meta $id] reason] $e $why
 } -result {capped {the cap of 0.005 USD is reached (0.0091 USD)} 1 {max_usd needs a price of the model in config.json (prices)}}
+
+test agent-guard-1 {3 replies in a row with no text and no tool call stop the agent: stuck} -body {
+    set m [fake {[{"stop":"max_tokens"},{"stop":"max_tokens"},{"stop":"max_tokens"},{"text":"never"}]}]
+    set id [jcode::agent::start [dict create model $m dir $w brief go max_out 1000]]
+    waitFor {expr {[state $id] ne "running"}}
+    list [state $id] [dict get [jcode::agent::meta $id] reason] [dict get [jcode::agent::meta $id] turns]
+} -result {capped {stuck: 3 replies in a row had no text and no tool call} 3}
+
+test agent-guard-2 {the same tool call 3 times in a row gives a note; 5 times stops the agent} -body {
+    set step {{"tools":[{"name":"list_files","input":{"path":"."}}]}}
+    set m [fake "\[[join [lrepeat 6 $step] ,]\]"]
+    set id [jcode::agent::start [dict create model $m dir $w brief go]]
+    waitFor {expr {[state $id] ne "running"}}
+    set notes [lmap e [jcode::agent::read $id 0] { if {[dict get $e kind] ne "note"} continue; dict get $e text }]
+    set results [lmap e [jcode::agent::read $id 0] { if {[dict get $e kind] ne "result"} continue; string match "*Note of jcode*3 times*" [dict get $e text] }]
+    list [state $id] [dict get [jcode::agent::meta $id] reason] [llength $notes] $results
+} -result {capped {stuck: the same tool call with the same input 5 times in a row} 2 {0 0 1 0 0}}
+
+test agent-guard-3 {Ergo starts at an output cap of 8192 and goes up once, to 16384} -body {
+    list [jcode::agent::Caps {model us.amazon.ergo-1.0 max_out 4096}] [jcode::agent::Caps {model x max_out 4096}] \
+        [jcode::agent::Caps {model us.amazon.ergo-1.0 max_out 12000}]
+} -result {{8192 16384} {4096 32000} {12000 16384}}
