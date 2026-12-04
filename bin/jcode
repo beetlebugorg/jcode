@@ -37,7 +37,7 @@ run() {
 chat=0
 case "${1:-}" in
     "" | -c | --continue | ls) chat=1 ;;
-    serve | start | list | send | read | wait | stop | tui | help | tail | ask | interrupt | cost | diff | cloud | worker | pr | config | ping | -*) ;;
+    serve | start | list | send | read | wait | stop | tui | gui | help | tail | ask | interrupt | cost | diff | cloud | worker | pr | secret | config | ping | -*) ;;
     *) chat=1 ;;
 esac
 # The count of process threads (one for each agent with a command to
@@ -48,18 +48,22 @@ limits=""
 if "${ZTCL:-ztcl}" --help 2>&1 | grep -q -- --threads-process; then
     limits="--threads-process ${THREADS_PROCESS:-64}"
 fi
-if [ $chat = 1 ] && ! run ping 2>/dev/null; then
-    state="$HOME/.local/state/jcode"
+# The state folder of the line: --state DIR or --state=DIR at any place.
+state="$HOME/.local/state/jcode"
+stateArg=""
+prev=""
+for a in "$@"; do
+    case "$prev" in --state) state=$a; stateArg=1 ;; esac
+    case "$a" in --state=*) state=${a#--state=}; stateArg=1 ;; esac
+    prev=$a
+done
+if [ $chat = 1 ] && ! run ping ${stateArg:+--state "$state"} 2>/dev/null; then
     mkdir -p "$state"
     echo "starting the daemon: log in $state/serve.log" >&2
-    if [ -n "${JCODE_PORT:-}" ]; then
-        nohup "$0" serve --port "$JCODE_PORT" >> "$state/serve.log" 2>&1 < /dev/null &
-    else
-        nohup "$0" serve >> "$state/serve.log" 2>&1 < /dev/null &
-    fi
+    nohup "$0" serve --state "$state" ${JCODE_PORT:+--port "$JCODE_PORT"} >> "$state/serve.log" 2>&1 < /dev/null &
     pid=$!
     i=0
-    until run ping 2>/dev/null; do
+    until run ping --state "$state" 2>/dev/null; do
         i=$((i + 1))
         if [ $i -gt 50 ] || ! kill -0 $pid 2>/dev/null; then echo "jcode: the daemon did not start: see $state/serve.log" >&2; exit 1; fi
         sleep 0.2
