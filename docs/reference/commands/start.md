@@ -24,7 +24,9 @@ The level of isolation applies to the commands of the `run` tool ([Isolation](..
 | `--run MODE` | The `run` tool: `off` (the default), `all` (a shell), or `WORD,WORD` (only the commands whose first word is in the list, with no shell syntax). |
 | `--max-turns N` | The cap of model calls. The default is 40. |
 | `--max-tokens N` | The cap of the sum of the tokens. The default is 400000. |
-| `--max-out N` | The output tokens of one model call. The default is 4096. |
+| `--max-out N` | The output tokens of one model call. The default is 4096; Ergo starts at 8192 and goes up once, to 16384, after a reply that stops at the cap. |
+| `--max-usd N` | The cap of the model USD. It needs a price of the model. |
+| `--size S\|M\|L` | The size of the ticket: the caps of turns and USD. S is 60 turns and 0.50 USD, M is 120 and 1.50, L is 200 and 4. `--max-turns` and `--max-usd` win. |
 | `--idle-timeout S` | A command with no output for S seconds gets a kill. 0 is no limit. The default is 300. |
 | `--exec-timeout S` | The longest time of one command. 0 is no limit. The default is 1800. |
 | `--mem SIZE` | The memory of the commands at the level `process` or `vm`, such as `4G`. |

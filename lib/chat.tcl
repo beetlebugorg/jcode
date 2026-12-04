@@ -150,6 +150,8 @@ proc jcode::chat::Ls {dir} {
     set other {}
     foreach m [Agents] {
         set line [jcode::cli::Short $m]
+        # The tokens of one turn: the cost of the context of the agent.
+        if {[dict get $m turns] > 0} { append line " ([expr {[dict get $m tokens] / [dict get $m turns]}] tokens/turn)" }
         if {[dict get $m dir] eq $dir} { lappend here "* $line" } else { lappend other "  $line" }
     }
     if {[llength $here] + [llength $other] == 0} { return "no agent: $::jcode::NAME starts one here" }

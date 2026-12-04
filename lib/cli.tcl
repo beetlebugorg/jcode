@@ -23,7 +23,7 @@ proc jcode::cli::usage {} {
   %P start --dir D --model M --brief FILE [--isolation none|process|vm|cloud] [--net]
         [--run off|all|WORD,WORD] [--max-turns N] [--max-tokens N] [--max-out N]
         [--idle-timeout S] [--exec-timeout S] [--mem SIZE] [--write PATH]... [--env K=V]...
-        [--check NAME=COMMAND]... [--clone URL|PATH --branch NAME [--seed-cache DIR]] [--instance-type T] [--save-cache NAME=DIR]... [--max-usd N] [--pack N] [--yes-on-demand] [--market spot|on-demand|spot-then-on-demand]
+        [--check NAME=COMMAND]... [--clone URL|PATH --branch NAME [--seed-cache DIR]] [--instance-type T] [--save-cache NAME=DIR]... [--max-usd N] [--size S|M|L] [--pack N] [--yes-on-demand] [--market spot|on-demand|spot-then-on-demand]
   %P list                               the agents, one line each
   %P send ID TEXT...                    a message to the agent (TEXT - reads stdin)
   %P read ID [--since N] [--full] [--json]  the new transcript entries
@@ -56,7 +56,7 @@ proc jcode::cli::parse {argv home} {
     set flags {--secret-login 0 --new 0 --port 1 --bind 1 --dir 1 --model 1 --brief 1 --isolation 1 --net 0 --run 1
         --max-turns 1 --max-tokens 1 --max-out 1 --since 1 --full 0 --json 0 --timeout 1 --state 1 --home 1
         --idle-timeout 1 --exec-timeout 1 --mem 1 --write 1 --env 1 --check 1 --clone 1 --branch 1 --seed-cache 1
-        --instance-type 1 --save-cache 1 --issue 1 --dry-run 0 --command 1 --script 1 --result 1 --limit 1 --disk 1 --out 1 --max-usd 1 --market 1 --yes-on-demand 0 --note 1 --pack 1 --name 1}
+        --instance-type 1 --save-cache 1 --issue 1 --dry-run 0 --command 1 --script 1 --result 1 --limit 1 --disk 1 --out 1 --max-usd 1 --market 1 --yes-on-demand 0 --note 1 --pack 1 --name 1 --size 1}
     # The flags that can come more than once: a list.
     set many {--write --env --check --save-cache}
     set rest {}
@@ -252,6 +252,15 @@ proc jcode::cli::run {plan {stdin ""}} {
                 if {[dict exists $plan $k]} {
                     set d [Pairs [dict get $plan $k]]
                     lappend body $key [ztcl::json object {*}[concat {*}[lmap {a b} $d { list $a [jcode::u::js $b] }]]]
+                }
+            }
+            # The size of the ticket sets the caps of turns and USD: S 60
+            # and 0.50, M 120 and 1.50, L 200 and 4. A flag of its own wins.
+            if {[dict exists $plan size]} {
+                set z [string toupper [dict get $plan size]]
+                if {![dict exists {S 1 M 1 L 1} $z]} { error "--size takes S, M, or L" }
+                foreach {k v} [dict get {S {max-turns 60 max-usd 0.50} M {max-turns 120 max-usd 1.50} L {max-turns 200 max-usd 4}} $z] {
+                    if {![dict exists $plan $k]} { dict set plan $k $v }
                 }
             }
             foreach {k key} {isolation level run run max-turns max_turns max-tokens max_tokens max-out max_out instance-type instance_type max-usd max_usd market market pack pack issue issue} {

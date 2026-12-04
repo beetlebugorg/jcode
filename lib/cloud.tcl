@@ -1360,6 +1360,12 @@ proc jcode::cloud::Finish {id} {
         jcode::agent::restart $id $start [Usd [dict get $m instance_type] $secs [dict get $m market]]
         return
     }
+    # A Spot interruption before any change: the job starts again from
+    # its base, at most twice.
+    if {$interrupted && [dict get $m restarts] < 2} {
+        jcode::agent::restart $id "" [Usd [dict get $m instance_type] $secs [dict get $m market]] spotnew
+        return
+    }
     jcode::agent::cloudEnd $id "" "$note; the instance ran [expr {($secs + 59) / 60}] min" [Usd [dict get $m instance_type] $secs [dict get $m market]]
 }
 

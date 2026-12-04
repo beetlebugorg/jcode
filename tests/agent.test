@@ -291,3 +291,55 @@ test agent-guard-3 {Ergo starts at an output cap of 8192 and goes up once, to 16
     list [jcode::agent::Caps {model us.amazon.ergo-1.0 max_out 4096}] [jcode::agent::Caps {model x max_out 4096}] \
         [jcode::agent::Caps {model us.amazon.ergo-1.0 max_out 12000}]
 } -result {{8192 16384} {4096 32000} {12000 16384}}
+
+test agent-ctx-1 {a long tool result keeps its head and its tail, with a note} -body {
+    set t [jcode::agent::Cut "[string repeat a 6000][string repeat b 6000]"]
+    list [string length $t] [string match "aaaa*jcode cut 4000 characters here*bbbb" $t]
+} -result {8059 1}
+
+test agent-ctx-2 {past the input limit, the history becomes the brief, a summary, and the last call} -body {
+    set step {{"tools":[{"name":"list_files","input":{"path":"P"}}],"in":70000}}
+    set steps {}
+    foreach p {a b c d} { lappend steps [string map [list P $p] $step] }
+    set m [fake "\[[join $steps ,],{\"text\":\"done\",\"tools\":\[{\"name\":\"finish\",\"input\":{\"report\":\"ok\"}}\]}\]"]
+    set id [jcode::agent::start [dict create model $m dir $w brief "the brief"]]
+    waitFor {expr {[state $id] ne "running"}}
+    set notes [lmap e [jcode::agent::read $id 0] { if {[dict get $e kind] ne "note"} continue; dict get $e text }]
+    set first [jcode::u::parse [lindex [split [jcode::u::slurp [file join [jcode::agent::Dir $id] messages.jsonl]] \n] 0]]
+    set text [dict get [lindex [dict get $first content] 0] text]
+    list [state $id] [llength [lsearch -all $notes "context:*"]] [string match "the brief*## The work so far*- list_files *" $text]
+} -result {done 3 1}
+
+test agent-save-1 {in a git folder, no edit by the turn limit stops the agent: no product} -setup {
+    set g [tmpdir gitwork]
+    exec git -C $g init -q
+    jcode::u::spit $g/f.txt x
+    exec git -C $g add f.txt
+    exec git -C $g -c user.email=t@t -c user.name=t commit -qm init
+    set old $jcode::agent::noEdit
+    set jcode::agent::noEdit 3
+} -body {
+    set steps {}
+    foreach p {a b c d e} { lappend steps "{\"tools\":\[{\"name\":\"list_files\",\"input\":{\"path\":\"$p\"}}\]}" }
+    set id [jcode::agent::start [dict create model [fake "\[[join $steps ,]\]"] dir $g brief go]]
+    waitFor {expr {[state $id] ne "running"}}
+    list [state $id] [dict get [jcode::agent::meta $id] reason]
+} -cleanup { set jcode::agent::noEdit $old } -result {capped {no product: no edit in 3 turns}}
+
+test agent-save-2 {edits with no commit: a note at one limit, a stop at the next} -setup {
+    set g [tmpdir gitwork2]
+    exec git -C $g init -q
+    jcode::u::spit $g/f.txt x
+    exec git -C $g add f.txt
+    exec git -C $g -c user.email=t@t -c user.name=t commit -qm init
+    set old [list $jcode::agent::commitNote $jcode::agent::noCommit]
+    set jcode::agent::commitNote 2
+    set jcode::agent::noCommit 4
+} -body {
+    set steps {}
+    foreach p {a b c d e f} { lappend steps "{\"tools\":\[{\"name\":\"write_file\",\"input\":{\"path\":\"$p.txt\",\"content\":\"$p\"}}\]}" }
+    set id [jcode::agent::start [dict create model [fake "\[[join $steps ,]\]"] dir $g brief go]]
+    waitFor {expr {[state $id] ne "running"}}
+    set notes [lmap e [jcode::agent::read $id 0] { if {[dict get $e kind] ne "note"} continue; dict get $e text }]
+    list [state $id] [dict get [jcode::agent::meta $id] reason] [llength [lsearch -all $notes "no commit in 2 turns*"]]
+} -cleanup { lassign $old jcode::agent::commitNote jcode::agent::noCommit } -result {capped {no product: no commit in 4 turns} 1}

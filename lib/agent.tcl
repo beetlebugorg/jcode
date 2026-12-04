@@ -36,7 +36,7 @@ namespace eval jcode::agent {
     variable Iso
     variable Await
     variable Waiters
-    variable system {You are a coding agent. You work only in your work folder, with your tools. Paths are relative to the work folder. Act only through tool calls: a tool call written as text does nothing. Keep each input of a tool small: write a large file in parts with write_file and edit_file. Keep each answer short. When you need a decision or facts that you do not have, call ask_coordinator. When the work is done, call finish with your report. Each turn sends the whole conversation again, so each read costs on each later turn: keep reads small. Read a large file in parts: outline first, then read_file with offset and limit. Search with a narrow pattern in a narrow folder. Do not read whole docs; read the sections that the task names.}
+    variable system {You are a coding agent. You work only in your work folder, with your tools. Paths are relative to the work folder. Act only through tool calls: a tool call written as text does nothing. Keep each input of a tool small: write a large file in parts with write_file and edit_file. Keep each answer short. When you need a decision or facts that you do not have, call ask_coordinator. When the work is done, call finish with your report. Each turn sends the whole conversation again, so each read costs on each later turn: keep reads small. Read a large file in parts: outline first, then read_file with offset and limit. Search with a narrow pattern in a narrow folder. Do not read whole docs; read the sections that the task names. Commit your work with git (git add, then git commit with a message that says what works) after the first passing test, and at least each 25 turns: an instance can end at any time, and only commits are saved.}
     # The replies with no tool call in a row before the state stalled.
     variable maxNudges 3
     variable metaSchema {object {id string model string dir string level string net bool run string
@@ -381,9 +381,11 @@ proc jcode::agent::dequeue {id} {
 # base on TYPE, a larger instance).
 proc jcode::agent::restart {id start usd {why spot} {type ""}} {
     variable A
-    set note [expr {$why eq "spot"
-        ? "A Spot interruption stopped an earlier run of this task. Its work is the last commit (WIP) of the branch; the text of that commit has its state. Read `git show --stat HEAD` first, and go on from there."
-        : "An earlier run of this task stopped: its instance did not answer for 3 min, most likely out of memory. Its work did not come back. This instance is larger. Run one build or one test suite at a time."}]
+    set note [dict get {
+        spot "A Spot interruption stopped an earlier run of this task. Its work is the last commit (WIP) of the branch; the text of that commit has its state. Read `git show --stat HEAD` first, and go on from there."
+        spotnew "A Spot interruption stopped an earlier run of this task before it made a change. Start again, and commit early."
+        dead "An earlier run of this task stopped: its instance did not answer for 3 min, most likely out of memory. Its work did not come back. This instance is larger. Run one build or one test suite at a time."
+    } $why]
     set o [dict create model [dict get $A($id) model] dir [dict get $A($id) dir] run [dict get $A($id) run] \
         max_turns [dict get $A($id) max_turns] max_tokens [dict get $A($id) max_tokens] max_out [dict get $A($id) max_out] \
         idle_timeout [dict get $A($id) idle_timeout] exec_timeout [dict get $A($id) exec_timeout] \
@@ -399,7 +401,7 @@ proc jcode::agent::restart {id start usd {why spot} {type ""}} {
     dict set A($id) prior_usd [expr {$prior + $usd}]
     jcode::u::spit [file join [Dir $id] queued.json] [jcode::u::jo opts [jcode::u::js $o]] 0o600
     dict set A($id) state queued
-    if {$why eq "spot"} {
+    if {$why in {spot spotnew}} {
         dict set A($id) reason "a restart after a Spot interruption"
         SaveMeta $id
         Log $id note "cloud: a Spot interruption ended the instance; the work is on the branch jcode/$id; the job starts again on a new instance"
@@ -781,9 +783,83 @@ proc jcode::agent::Caps {m} {
 # agent (stuck); the same tool call with the same input sameNote times
 # in a row gives the agent a note, and sameStop times stops it.
 namespace eval jcode::agent {
+    # The context: a tool result keeps at most outMax characters (its
+    # head and its tail). When the input of a call passes compactAt
+    # tokens, the history becomes the brief, a summary of the work, and
+    # the last call with its results. The prefix stays the same between
+    # two compactions, so the prompt cache works.
+    variable outMax 8000
+    variable compactAt 60000
+    # The product: with no edit by turn noEdit, or no commit by turn
+    # noCommit, the agent stops; at turn commitNote with no commit it
+    # gets a note. Each count starts at the start of the run.
+    variable noEdit 25
+    variable commitNote 40
+    variable noCommit 60
     variable maxEmpty 3
     variable sameNote 3
     variable sameStop 5
+}
+
+# TEXT cut to outMax characters: its head and its tail, with a note.
+proc jcode::agent::Cut {text} {
+    variable outMax
+    set n [string length $text]
+    if {$n <= $outMax} { return $text }
+    set head [expr {$outMax * 5 / 8}]
+    set tail [expr {$outMax * 3 / 8}]
+    return "[string range $text 0 $head-1]\n\n… jcode cut [expr {$n - $head - $tail}] characters here: read a smaller part …\n\n[string range $text end-[expr {$tail - 1}] end]"
+}
+
+# Replaces the history of ID with the brief and a summary of the work,
+# then the last call of the model and its results. Gives 0 when the
+# history has no such form.
+proc jcode::agent::Compact {id} {
+    variable M
+    set msgs $M($id)
+    if {[llength $msgs] < 5} { return 0 }
+    set last [jcode::u::parse [lindex $msgs end-1]]
+    set next [jcode::u::parse [lindex $msgs end]]
+    if {[dict get $last role] ne "assistant" || [dict get $next role] ne "user"} { return 0 }
+    set brief {}
+    foreach b [dict get [jcode::u::parse [lindex $msgs 0]] content] {
+        if {[dict exists $b text]} { lappend brief [dict get $b text] }
+    }
+    set calls {}
+    set files {}
+    set notes {}
+    foreach raw [lrange $msgs 1 end-2] {
+        set msg [jcode::u::parse $raw]
+        if {[dict get $msg role] ne "assistant"} continue
+        foreach b [dict get $msg content] {
+            if {[dict exists $b text] && [string trim [dict get $b text]] ne ""} { lappend notes [jcode::u::line [dict get $b text] 300] }
+            if {![dict exists $b toolUse]} continue
+            set name [dict get $b toolUse name]
+            set in [dict get $b toolUse input]
+            set arg ""
+            foreach k {command path pattern name} { if {[dict exists $in $k]} { set arg [dict get $in $k]; break } }
+            lappend calls "- $name [jcode::u::line $arg 160]"
+            if {$name in {write_file edit_file} && [dict exists $in path] && [dict get $in path] ni $files} { lappend files [dict get $in path] }
+        }
+    }
+    set text "[join $brief \n]\n\n## The work so far\n\njcode compacted the history of this task to keep each call small: the older tool results are gone. The files on disk and your commits hold the work. Read a file again when you need it.\n\nThe last tool calls, oldest first:\n[join [lrange $calls end-59 end] \n]"
+    if {[llength $files]} { append text "\n\nThe files that you changed: [join $files {, }]" }
+    if {[llength $notes]} { append text "\n\nYour last notes:\n[join [lmap n [lrange $notes end-5 end] { string cat "- " $n }] \n]" }
+    set M($id) [list [jcode::u::jo role [jcode::u::js user] content [jcode::u::ja [jcode::u::jo text [jcode::u::js $text]]]] \
+        [lindex $msgs end-1] [lindex $msgs end]]
+    SaveMessages $id
+    return 1
+}
+
+# The commits in DIR since the commit FROM, or -1 when DIR has no git.
+proc jcode::agent::Commits {dir from} {
+    if {$from eq "" || [catch {exec git -C $dir rev-list --count $from..HEAD 2>/dev/null} n]} { return -1 }
+    return [string trim $n]
+}
+
+proc jcode::agent::Head {dir} {
+    if {[catch {exec git -C $dir rev-parse HEAD 2>/dev/null} h]} { return "" }
+    string trim $h
 }
 
 proc jcode::agent::Loop {id input {why ""}} {
@@ -847,9 +923,17 @@ proc jcode::agent::Run {id input {why ""}} {
     variable maxEmpty
     variable sameNote
     variable sameStop
+    variable compactAt
+    variable noEdit
+    variable commitNote
+    variable noCommit
     set empty 0
     set lastCall ""
     set same 0
+    set lastIn 0
+    set edits 0
+    set startTurn [dict get $A($id) turns]
+    set startHead [Head [dict get $A($id) dir]]
     while 1 {
         AddUser $id $input $why
         set why ""
@@ -870,6 +954,10 @@ proc jcode::agent::Run {id input {why ""}} {
             if {[dict get $m max_usd] ne "" && [Usd $m] >= [dict get $m max_usd]} {
                 End $id "the cap of [dict get $m max_usd] USD is reached ([format %.4f [Usd $m]] USD)"
                 return
+            }
+            if {$lastIn > $compactAt && [Compact $id]} {
+                Log $id note "context: the last call had $lastIn input tokens; jcode compacted the history to the brief, a summary, and the last call"
+                set lastIn 0
             }
             lassign [Caps $m] capFirst capLimit
             set req [dict create system $system messages $M($id) \
@@ -902,6 +990,7 @@ proc jcode::agent::Run {id input {why ""}} {
                 dict incr A($id) $k [dict get $r $k]
                 dict incr A($id) tokens [dict get $r $k]
             }
+            set lastIn [expr {[dict get $r in] + [dict get $r cache_read] + [dict get $r cache_write]}]
             foreach t [dict get $r texts] { Log $id agent $t }
             if {[llength [dict get $r uses]] == 0 && [string trim [join [dict get $r texts] ""]] eq ""} {
                 if {[incr empty] >= $maxEmpty} {
@@ -961,13 +1050,37 @@ proc jcode::agent::Run {id input {why ""}} {
                 }
                 dict incr A($id) tool_ms [expr {[clock milliseconds] - $t1}]
                 SaveMeta $id
+                if {$name in {write_file edit_file} && [dict get $t ok]} { incr edits }
                 if {$same == $sameNote} {
                     Log $id note "loop: the same tool call with the same input $same times in a row; the agent gets a note"
                     dict set t text "[dict get $t text]\n\nNote of jcode: this is the same call with the same input $same times in a row. It gives the same result. Change the approach, or call ask_coordinator."
                 }
                 Log $id result "[expr {[dict get $t ok] ? "ok" : "fail"}]: [dict get $t text]"
-                lappend H($id) $useId [Result $useId [dict get $t ok] [dict get $t text]]
+                lappend H($id) $useId [Result $useId [dict get $t ok] [Cut [dict get $t text]]]
+                set lastT [list $useId $t]
                 if {$same >= $sameStop} break
+            }
+            # The product: an agent that makes no edit, or no commit, stops.
+            set turns [expr {[dict get $A($id) turns] - $startTurn}]
+            set commits [Commits [dict get $A($id) dir] $startHead]
+            if {$commits >= 0} {
+                if {$turns >= $noEdit && $edits == 0 && $commits == 0
+                        && [catch {exec git -C [dict get $A($id) dir] status --porcelain 2>/dev/null} dirty] == 0 && [string trim $dirty] eq ""} {
+                    Log $id note "no product: no edit in $turns turns; jcode stops the agent"
+                    End $id "no product: no edit in $turns turns"
+                    return
+                }
+                if {$turns >= $noCommit && $commits == 0} {
+                    Log $id note "no product: no commit in $turns turns; jcode stops the agent"
+                    End $id "no product: no commit in $turns turns"
+                    return
+                }
+                if {$turns >= $commitNote && $commits == 0 && ![info exists noted] && [info exists lastT] && [llength $H($id)]} {
+                    set noted 1
+                    Log $id note "no commit in $turns turns: the agent gets a note"
+                    lassign $lastT u t
+                    lset H($id) end [Result $u [dict get $t ok] "[Cut [dict get $t text]]\n\nNote of jcode: $turns turns and no commit. Commit the work that you have now (git add, git commit). With no commit by turn $noCommit, jcode stops this task."]
+                }
             }
             if {$same >= $sameStop} {
                 Log $id note "stuck: the same tool call with the same input $same times in a row; jcode stops the agent"
