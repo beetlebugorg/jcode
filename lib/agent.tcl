@@ -322,7 +322,8 @@ proc jcode::agent::Record {id o c} {
         max_turns [dict get $o max_turns] tokens 0 max_tokens [dict get $o max_tokens] \
         max_out [dict get $o max_out] in 0 out 0 cache_read 0 cache_write 0 created [jcode::u::now] \
         updated [jcode::u::now] seq 0 nudges 0 model_ms 0 tool_ms 0 idle_ms 0 paused 0 \
-        idle_timeout [dict get $o idle_timeout] exec_timeout [dict get $o exec_timeout] mem "" write {} env {} checks {} \
+        idle_timeout [dict get $o idle_timeout] exec_timeout [dict get $o exec_timeout] mem "" write {} \
+        env [expr {[dict exists $o env] ? [dict get $o env] : {}}] checks {} \
         base [dict get $c base] job [dict get $c job] instance [dict get $c instance] instance_type [dict get $c instance_type] \
         launched [dict get $c launched] deadline [dict get $c deadline] instance_usd "" interrupts 0 \
         saves [expr {[dict exists $o save] ? [dict keys [dict get $o save]] : {}}] rseq 0 \
@@ -375,15 +376,22 @@ proc jcode::agent::dequeue {id} {
 
 # Starts the cloud agent ID again after a Spot interruption, on a new
 # instance, from the commit START that holds its work so far.
-proc jcode::agent::restart {id start usd} {
+# WHY is spot (a Spot interruption: the work is the WIP commit START) or
+# dead (the worker sent no heartbeat: the job starts again from its
+# base on TYPE, a larger instance).
+proc jcode::agent::restart {id start usd {why spot} {type ""}} {
     variable A
+    set note [expr {$why eq "spot"
+        ? "A Spot interruption stopped an earlier run of this task. Its work is the last commit (WIP) of the branch; the text of that commit has its state. Read `git show --stat HEAD` first, and go on from there."
+        : "An earlier run of this task stopped: its instance did not answer for 3 min, most likely out of memory. Its work did not come back. This instance is larger. Run one build or one test suite at a time."}]
     set o [dict create model [dict get $A($id) model] dir [dict get $A($id) dir] run [dict get $A($id) run] \
         max_turns [dict get $A($id) max_turns] max_tokens [dict get $A($id) max_tokens] max_out [dict get $A($id) max_out] \
         idle_timeout [dict get $A($id) idle_timeout] exec_timeout [dict get $A($id) exec_timeout] \
         max_usd [dict get $A($id) max_usd] price [dict get $A($id) price] base [dict get $A($id) base] start $start \
         callsign [dict get $A($id) callsign] \
-        instance_type [dict get $A($id) instance_type] \
-        brief "[jcode::u::slurp [file join [Dir $id] brief.txt]]\n\nA Spot interruption stopped an earlier run of this task. Its work is the last commit (WIP) of the branch; the text of that commit has its state. Read `git show --stat HEAD` first, and go on from there."]
+        instance_type [expr {$type ne "" ? $type : [dict get $A($id) instance_type]}] \
+        env [dict get $A($id) env] \
+        brief "[jcode::u::slurp [file join [Dir $id] brief.txt]]\n\n$note"]
     dict incr A($id) restarts
     dict set A($id) rseq 0
     dict set A($id) instance_usd ""
@@ -391,9 +399,15 @@ proc jcode::agent::restart {id start usd} {
     dict set A($id) prior_usd [expr {$prior + $usd}]
     jcode::u::spit [file join [Dir $id] queued.json] [jcode::u::jo opts [jcode::u::js $o]] 0o600
     dict set A($id) state queued
-    dict set A($id) reason "a restart after a Spot interruption"
-    SaveMeta $id
-    Log $id note "cloud: a Spot interruption ended the instance; the work is on the branch jcode/$id; the job starts again on a new instance"
+    if {$why eq "spot"} {
+        dict set A($id) reason "a restart after a Spot interruption"
+        SaveMeta $id
+        Log $id note "cloud: a Spot interruption ended the instance; the work is on the branch jcode/$id; the job starts again on a new instance"
+    } else {
+        dict set A($id) reason "a restart on $type: the worker did not answer"
+        SaveMeta $id
+        Log $id note "cloud: the worker sent no heartbeat for 3 min; jcode ended the instance; the job starts again on $type"
+    }
     # After the end of the poll of the old job.
     after 0 jcode::cloud::Queue
 }

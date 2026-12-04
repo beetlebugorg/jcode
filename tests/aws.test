@@ -65,3 +65,10 @@ test aws-8 {JCODE_AWS=cli turns the direct calls off} -body {
     set ::env(JCODE_AWS) cli
     coroutine awsco8 jcode::aws::on
 } -cleanup { unset ::env(JCODE_AWS) } -result 0
+
+test aws-9 {a compile job gets no type with less than 8 GB; the next larger size} -body {
+    list [jcode::cloud::Mem c7g.large] [jcode::cloud::Mem m7g.large] [jcode::cloud::Mem t4g.medium] [jcode::cloud::Mem c7g.xlarge] \
+        [jcode::cloud::Bigger c7g.large] [jcode::cloud::Bigger t4g.small] [jcode::cloud::Bigger c7g.4xlarge] \
+        [jcode::cloud::Compiles {brief "run zig build test"}] [jcode::cloud::Compiles {brief "ztcl test" env {}}] \
+        [jcode::cloud::Compiles {brief x env {ZIG_GLOBAL_CACHE_DIR /opt/w}}]
+} -result {4 8 4 8 c7g.xlarge t4g.medium {} 1 0 1}

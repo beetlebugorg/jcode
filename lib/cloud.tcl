@@ -447,6 +447,57 @@ proc jcode::cloud::Labels {id o dir} {
         {*}[expr {$task eq "agent" && [dict exists $o callsign] ? [list jcode:name [TagText [dict get $o callsign]]] : {}}]
 }
 
+# On an instance: a line of the transcript and the key out/oom when the
+# kernel killed a process for lack of memory since the last look, so the
+# cause of a dead job is known.
+proc jcode::cloud::Oom {store pout id} {
+    variable oomSeen
+    if {[string match fake:* $store]} return
+    if {[catch {exec dmesg 2>/dev/null} log]} return
+    set lines [lsearch -all -inline -regexp [split $log \n] {Out of memory|oom-kill|Killed process}]
+    if {![info exists oomSeen]} { set oomSeen 0 }
+    if {[llength $lines] <= $oomSeen} return
+    set oomSeen [llength $lines]
+    set line [string trim [lindex $lines end]]
+    catch {jcode::agent::Log $id note "the kernel killed a process for lack of memory: [jcode::u::line $line 300]"}
+    catch {putText $store $pout/oom $line}
+}
+
+# The memory of an instance type in GB, from its family and size: c has
+# 2 GB for each vCPU, m 4, r 8; t4g and the others as AWS lists them.
+proc jcode::cloud::Mem {type} {
+    if {![regexp {^([a-z]+)[0-9]+[a-z]*\.(.+)$} $type -> f size]} { return 0 }
+    set v [Vcpu $type]
+    switch -glob -- $f {
+        c* { return [expr {2 * $v}] }
+        m* { return [expr {4 * $v}] }
+        r* { return [expr {8 * $v}] }
+        t* { return [dict get {nano 0.5 micro 1 small 2 medium 4 large 8 xlarge 16 2xlarge 32} $size] }
+    }
+    return [expr {2 * $v}]
+}
+
+# 1 when the job of the options O compiles (Zig): its brief, command, or
+# environment names zig. Such a job gets no instance with less than
+# 8 GB: a compile of ztcl takes 3 to 4 GB, and a test suite more.
+proc jcode::cloud::Compiles {o} {
+    foreach k {brief command} {
+        if {[dict exists $o $k] && [regexp -nocase {zig build|zig test|suite\.sh} [dict get $o $k]]} { return 1 }
+    }
+    if {[dict exists $o env]} { foreach {k v} [dict get $o env] { if {[string match ZIG_* $k]} { return 1 } } }
+    return 0
+}
+
+# The next larger size of TYPE in its family (c7g.large -> c7g.xlarge),
+# or "".
+proc jcode::cloud::Bigger {type} {
+    set sizes {nano micro small medium large xlarge 2xlarge 4xlarge}
+    if {![regexp {^([^.]+)\.(.+)$} $type -> fam size]} { return "" }
+    set i [lsearch -exact $sizes $size]
+    if {$i < 0 || $i + 1 >= [llength $sizes]} { return "" }
+    return $fam.[lindex $sizes $i+1]
+}
+
 proc jcode::cloud::Arch {type} {
     expr {[regexp {^[a-z]+[0-9]+g[a-z]*\.} $type] ? "aarch64" : "x86_64"}
 }
@@ -976,6 +1027,14 @@ proc jcode::cloud::begin {id o} {
     set type [expr {[dict exists $o instance_type] && [dict get $o instance_type] ne "" ? [dict get $o instance_type] : [dict get $conf instance_type]}]
     foreach t $type { if {![regexp {^[a-z0-9]+\.[a-z0-9]+$} $t]} { error "a bad instance type \"$t\"" } }
     if {![llength $type]} { error "no instance type" }
+    # A compile job: no type with less than 8 GB.
+    if {[Compiles $o]} {
+        set big [lmap t $type { expr {[Mem $t] >= 8 ? $t : [continue]} }]
+        if {![llength $big]} {
+            foreach t $type { set b $t; while {$b ne "" && [Mem $b] < 8} { set b [Bigger $b] }; if {$b ne "" && $b ni $big} { lappend big $b } }
+        }
+        set type $big
+    }
     Limits $type $market
     set tmp [file join [Tmp] job-[pid]-[incr ::jcode::cloud::seq]]
     file mkdir $tmp/src/lib
@@ -1211,10 +1270,27 @@ proc jcode::cloud::Mirror {id} {
         variable Beat
         if {[string is integer -strict $beat]} {
             set late [expr {[clock seconds] - $beat}]
-            if {$late > 300 && ![info exists Beat($id)]} {
+            if {$late > 180 && [clock seconds] - [dict get $m launched] > 300 && ![info exists Beat($id)]} {
                 set Beat($id) 1
+                # A dead worker (most often out of memory): the box ends,
+                # and the job starts again once, on a larger type.
                 jcode::agent::Log $id note "cloud: no heartbeat of the worker for $late s"
-            } elseif {$late <= 300} { unset -nocomplain Beat($id) }
+                set log [file join [Tmp] $tag-worker.log]
+                if {![catch {get $store $p/oom $log} got] && $got} {
+                    jcode::agent::Log $id note "cloud: the kernel killed a process for lack of memory: [jcode::u::line [jcode::u::slurp $log] 300]"
+                }
+                file delete $log
+                set bigger [Bigger [dict get $m instance_type]]
+                set usd [Usd [dict get $m instance_type] [expr {[clock seconds] - [dict get $m launched]}] [dict get $m market]]
+                Release $m
+                if {[dict get $m restarts] < 2 && $bigger ne ""} {
+                    jcode::agent::restart $id "" $usd dead $bigger
+                } else {
+                    jcode::agent::cloudEnd $id failed "the worker sent no heartbeat for $late s; jcode ended the instance" $usd
+                }
+                unset -nocomplain Beat($id)
+                return 0
+            } elseif {$late <= 180} { unset -nocomplain Beat($id) }
         }
     }
     if {$ended} {
@@ -1427,6 +1503,7 @@ proc jcode::cloud::WorkTick {} {
             jcode::u::spit $dir/beat [clock seconds]
             put $store $pout/beat $dir/beat
             dict set W beat [clock seconds]
+            Oom $store $pout $id
         }
         set m [jcode::agent::meta $id]
         set sig [list [dict get $m seq] [dict get $m state] [dict get $m tokens]]
