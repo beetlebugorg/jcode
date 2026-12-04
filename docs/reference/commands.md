@@ -20,6 +20,7 @@ An error prints `jcode: TEXT` on the standard error, with the exit code 1. An er
 | [`jcode diff`](commands/diff.md) | The changes of an agent. |
 | [`jcode cloud`](commands/cloud.md) | The instances of the level `cloud`. |
 | [`jcode pr`](commands/pr.md) | Pushes the commits of an agent and opens a pull request. |
+| [`jcode secret`](commands/secret.md) | The file of the shared secret of the web page. |
 | [`jcode tui`](commands/tui.md) | The terminal client. |
 | [`jcode gui`](commands/gui.md) | The window client. |
 

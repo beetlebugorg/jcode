@@ -54,7 +54,7 @@ const watchdog = setTimeout(() => {
   process.exit(1);
 }, 90000);
 const daemon = spawn(ztcl, ["--allow", "file,channels,exec,socket,clock,event,thread,meter", "--exec-env", "PATH=/usr/bin:/bin",
-  "--tclsh", join(root, "main.tcl"), "serve", "--state", state, "--port", "0"], { stdio: ["ignore", "pipe", "inherit"] });
+  "--tclsh", join(root, "main.tcl"), "serve", "--state", state, "--port", "0", "--secret-login"], { stdio: ["ignore", "pipe", "inherit"] });
 let out = "";
 daemon.stdout.on("data", (d) => (out += d));
 for (let i = 0; i < 100 && !/code for the first passkey: (\S+)/.test(out); i++) await sleep(100);
@@ -181,6 +181,15 @@ try {
   await js(s, `await post("/auth/logout"); location.reload()`).catch(() => {});
   await sleep(500);
   check("sign-out shows the sign-in again", await until(s, `!document.getElementById("login").hidden && document.getElementById("app").hidden`));
+  const secretText = readFileSync(join(state, "web-secret"), "utf8").trim();
+  check("the sign-in page shows the way of the secret, with a password field", await js(s, `return !document.getElementById("secretWay").hidden && document.getElementById("secretIn").type === "password" && document.getElementById("secretIn").autocomplete === "current-password"`));
+  const badSecret = await js(s, `document.getElementById("secretIn").value = "AAAA-BBBB"; await secretLogin(); return document.getElementById("secretErr").textContent`);
+  check("a wrong secret is refused under the field", /wrong secret/.test(badSecret), badSecret);
+  await js(s, `document.getElementById("secretIn").value = ${JSON.stringify(secretText)}; await secretLogin()`);
+  check("the secret signs in", await until(s, `!document.getElementById("app").hidden && document.getElementById("secretIn").value === ""`));
+  await js(s, `await post("/auth/logout"); location.reload()`).catch(() => {});
+  await sleep(500);
+  await until(s, `!document.getElementById("login").hidden`);
   const second = await js(s, `try { await post("/auth/register/begin", {code: ""}); return "allowed" } catch (e) { return e.message }`);
   check("a second registration with no code is refused", /one-time code/.test(second), second);
 

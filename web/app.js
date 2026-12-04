@@ -66,6 +66,25 @@ async function state() {
   $("doLogin").disabled = !s.registered;
   $("doLogin").className = s.registered ? "primary" : "";
   $("doRegister").className = s.registered ? "" : "primary";
+  $("secretWay").hidden = !s.secret;
+  // With no passkey, the secret is the way in: its button is the primary.
+  $("doSecret").className = s.secret && !s.registered ? "primary" : "";
+}
+
+async function secretLogin(ev) {
+  if (ev) ev.preventDefault();
+  $("secretErr").textContent = "";
+  $("secretIn").removeAttribute("aria-invalid");
+  try {
+    await post("/auth/secret", { secret: $("secretIn").value });
+    $("secretIn").value = "";
+    say("");
+    state();
+  } catch (e) {
+    $("secretErr").textContent = /wrong secret/.test(e.message) ? "This is a wrong secret." : e.message;
+    $("secretIn").setAttribute("aria-invalid", "true");
+    $("secretIn").focus();
+  }
 }
 
 // The text of a failure: the step and the reason. A browser error has a
@@ -261,6 +280,7 @@ async function readLoop(n) {
 
 $("doRegister").onclick = register;
 $("doLogin").onclick = login;
+$("secretWay").onsubmit = secretLogin;
 $("logout").onclick = async () => { await post("/auth/logout"); location.reload(); };
 $("sendForm").onsubmit = async (ev) => {
   ev.preventDefault();

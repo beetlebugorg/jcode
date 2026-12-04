@@ -18,7 +18,8 @@ proc jcode::cli::usage {} {
   %P ls                                 the agents, this folder first
   %P config [KEY [VALUE]]               the settings: model, isolation, run
        %P COMMAND ...
-  %P serve [--port N]                   run the daemon (127.0.0.1 only)
+  %P serve [--port N] [--secret-login]  run the daemon (127.0.0.1 only)
+  %P secret [--new]                     the file of the shared secret of the web sign-in; --new makes a new one and ends each session
   %P start --dir D --model M --brief FILE [--isolation none|process|vm|cloud] [--net]
         [--run off|all|WORD,WORD] [--max-turns N] [--max-tokens N] [--max-out N]
         [--idle-timeout S] [--exec-timeout S] [--mem SIZE] [--write PATH]... [--env K=V]...
@@ -46,13 +47,13 @@ Options of each command: --state DIR (the state folder).}
 
 # The commands of the API, for main.tcl: another first word is a chat.
 proc jcode::cli::commands {} {
-    list serve start list send read wait stop tui gui help tail ask interrupt cost diff cloud worker pr
+    list serve start list send read wait stop tui gui help tail ask interrupt cost diff cloud worker pr secret
 }
 
 # Reads ARGV into a plan: a dict with cmd, state, and the options.
 proc jcode::cli::parse {argv home} {
     set plan [dict create cmd "" state "" home $home args {}]
-    set flags {--port 1 --bind 1 --dir 1 --model 1 --brief 1 --isolation 1 --net 0 --run 1
+    set flags {--secret-login 0 --new 0 --port 1 --bind 1 --dir 1 --model 1 --brief 1 --isolation 1 --net 0 --run 1
         --max-turns 1 --max-tokens 1 --max-out 1 --since 1 --full 0 --json 0 --timeout 1 --state 1 --home 1
         --idle-timeout 1 --exec-timeout 1 --mem 1 --write 1 --env 1 --check 1 --clone 1 --branch 1 --seed-cache 1
         --instance-type 1 --save-cache 1 --issue 1 --dry-run 0 --command 1 --script 1 --result 1 --limit 1 --disk 1 --out 1 --max-usd 1 --market 1 --yes-on-demand 0 --note 1 --pack 1 --name 1}
@@ -84,7 +85,7 @@ proc jcode::cli::parse {argv home} {
     dict set plan args $rest
     set cmd [dict get $plan cmd]
     set need {serve 0 start 0 list 0 send 2 read 1 wait 1 stop 1 tui 0 gui 0 help 0
-        tail 1 ask 1 interrupt 1 cost 1 diff 1 cloud 1 pr 1}
+        tail 1 ask 1 interrupt 1 cost 1 diff 1 cloud 1 pr 1 secret 0}
     if {![dict exists $need $cmd]} { error "unknown command \"$cmd\"\n[usage]" }
     if {[llength $rest] < [dict get $need $cmd]} { error [usage] }
     if {$cmd eq "start"} {
@@ -294,6 +295,14 @@ proc jcode::cli::run {plan {stdin ""}} {
             return [jcode::pr::run [call $st GET /api/agents/$id] [call $st GET /api/agents/$id/cost] \
                 [dict get $plan issue] [dict exists $plan dry-run] [file join $st pr-tmp] \
                 [expr {[dict exists $plan note] ? [dict get $plan note] : ""}]]
+        }
+        secret {
+            set f [file join $st web-secret]
+            if {![dict exists $plan new]} {
+                return [expr {[file exists $f] ? "the secret is in $f" : "no secret: start the daemon with --secret-login"}]
+            }
+            set r [call $st POST /api/secret]
+            return "a new secret is in [dict get $r file]; each session of the web page ended"
         }
         cloud {
             switch -- [lindex $a 0] {

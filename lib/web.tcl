@@ -19,6 +19,18 @@
 #   /auth/logout
 # GET /auth/state gives {registered, signedIn, csrf, missing}.
 #
+#   /auth/secret           {secret}: the shared secret of the state
+#                          folder (`serve --secret-login`); then a
+#                          session cookie, as for a passkey.
+#
+# The shared secret is a second way in, off by default. It is 160 random
+# bits in base32, in the file web-secret of the state folder (mode 0600);
+# a restart reuses it, and `jcode secret --new` makes a new one and ends
+# each session. The check compares in constant time. Five wrong tries
+# lock this way for 10 minutes. The secret is never in a log, a URL, a
+# reply, or an error text. It is weaker than a passkey: a copy of the
+# file or of the text is enough to sign in.
+#
 # A challenge is 32 random bytes, valid for one try and 2 minutes. The
 # one-time code allows 5 tries; then only a restart of the daemon makes
 # a new code. There is no other way in: with no signature check
@@ -33,6 +45,9 @@ namespace eval jcode::web {
     variable challenges {}
     variable keys {}
     variable dir [file join [file dirname [file dirname [file normalize [info script]]]] web]
+    variable secret ""
+    variable secretTries 0
+    variable secretLock 0
     variable csp "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 }
 
@@ -63,15 +78,53 @@ proc jcode::web::Save {} {
 }
 
 # Gives the one-time code of the first passkey (or of one more).
-proc jcode::web::init {stateDir origin_} {
+proc jcode::web::init {stateDir origin_ {secretOn 0}} {
     variable state $stateDir
     variable origin $origin_
     variable code [jcode::u::randhex 5]
     variable tries 0
     variable challenges {}
+    variable secret ""
+    variable secretTries 0
+    variable secretLock 0
     Load
+    if {$secretOn} { LoadSecret }
     return $code
 }
+
+proc jcode::web::SecretFile {} { variable state; file join $state web-secret }
+
+# The secret of the file, or a new one in a new file.
+proc jcode::web::LoadSecret {} {
+    variable secret
+    set f [SecretFile]
+    if {[file exists $f]} {
+        set s [Norm [jcode::u::slurp $f]]
+        if {[string length $s] == 32} { set secret $s; return }
+    }
+    NewSecret
+}
+
+# Makes a new secret: 20 random bytes in base32, in the file in groups of
+# four letters for typing.
+proc jcode::web::NewSecret {} {
+    variable secret
+    set a ABCDEFGHIJKLMNOPQRSTUVWXYZ234567
+    binary scan [binary decode hex [jcode::u::randhex 20]] B* bits
+    set s ""
+    for {set i 0} {$i < 160} {incr i 5} { append s [string index $a [expr "0b[string range $bits $i [expr {$i + 4}]]"]] }
+    set secret $s
+    set groups [regexp -all -inline {.{4}} $s]
+    jcode::u::spit [SecretFile] "[join $groups -]\n" 0o600
+}
+
+# A typed secret in the form of the file: capitals, no space or dash.
+proc jcode::web::Norm {s} {
+    string toupper [regsub -all {[\s-]} $s ""]
+}
+
+# The way of the secret: on or off.
+proc jcode::web::secretOn {} { variable secret; expr {$secret ne ""} }
 
 proc jcode::web::Reply {ch code type body {extra {}}} {
     variable csp
@@ -144,6 +197,7 @@ proc jcode::web::State {req} {
     variable keys
     set sid [jcode::daemon::Session $req]
     set out [list registered [jcode::u::jb [expr {[llength $keys] > 0}]] signedIn [jcode::u::jb [expr {$sid ne ""}]] \
+        secret [jcode::u::jb [secretOn]] \
         missing [jcode::u::js [jcode::sig::missing]] name [jcode::u::js $::jcode::NAME]]
     if {$sid ne ""} { lappend out csrf [jcode::u::js [jcode::daemon::csrf $sid]] }
     Json [dict get $req chan] 200 [jcode::u::jo {*}$out]
@@ -163,6 +217,31 @@ proc jcode::web::Auth {req path body} {
     variable rpId
     set name $::jcode::NAME
     switch -- $path {
+        /auth/secret {
+            variable secret
+            variable secretTries
+            variable secretLock
+            if {$secret eq ""} { error "the sign-in with the secret is off" }
+            if {$secretLock > [jcode::u::now]} {
+                error "the sign-in with the secret is locked for [expr {($secretLock - [jcode::u::now] + 59999) / 60000}] min after 5 wrong tries"
+            }
+            set given [expr {[dict exists $body secret] ? [Norm [dict get $body secret]] : ""}]
+            # jcode::u::same takes the same time for each text of the
+            # length of the secret: no early end at the first difference.
+            if {![jcode::u::same $given $secret]} {
+                if {[incr secretTries] >= 5} {
+                    set secretTries 0
+                    set secretLock [expr {[jcode::u::now] + 600000}]
+                    puts "[clock format [clock seconds] -format %H:%M:%S]: the sign-in with the secret is locked for 10 min after 5 wrong tries"
+                    flush stdout
+                }
+                error "a wrong secret"
+            }
+            set secretTries 0
+            set sid [jcode::daemon::newSession]
+            return [list [jcode::u::jo ok [jcode::u::jb 1] csrf [jcode::u::js [jcode::daemon::csrf $sid]]] \
+                [list Set-Cookie "sid=$sid; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200"]]
+        }
         /auth/register/begin {
             set sid [jcode::daemon::Session $req]
             if {$sid eq ""} {

@@ -15,6 +15,7 @@ An agent reads and writes the files of its work folder. With `--run`, it runs co
 | The checks | A check runs at the level `none` with a command that the agent cannot change. The agent can change the files that the command reads. |
 | The API | The token of the state folder (mode 0600), or a passkey session. A request with another `Host` gets 421. A request with the token and an `Origin` is refused. |
 | The web page | A passkey; the first one needs the one-time code of the terminal (5 tries). A session cookie that is `HttpOnly` and `SameSite=Strict`. Each POST needs the `Origin` and the CSRF token. A Content Security Policy with no inline script. |
+| The shared secret | Off by default (`serve --secret-login`). 160 random bits in the file `web-secret` (mode 0600). A compare in constant time. 5 wrong tries lock it for 10 minutes. It gives the same session cookie as a passkey, with the same `Origin` and CSRF checks. |
 | Agent text | Data only. The page puts it into the page as text. The command line and the terminal client replace each control character. |
 | The server | At most 64 connections, a head of 16 KiB, a body of 1 MiB, and 30 s for each request. |
 
@@ -24,6 +25,7 @@ An agent reads and writes the files of its work folder. With `--run`, it runs co
 - A local process of the same user can read the token file and the state folder.
 - The work of an agent is not reviewed. Read `diff ID` before you merge it or run it.
 - A model can write bad code into the work folder.
+- The shared secret is weaker than a passkey. A person with a copy of the secret, from the file or from a password manager, can sign in. Turn it on only when a passkey does not work for you.
 
 ## Known gaps
 

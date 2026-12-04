@@ -31,6 +31,8 @@ namespace eval jcode::daemon {
         prices {us.amazon.ergo-1.0 {in 1.10 out 3.30 cache_read 0.033 cache_write 1.375}}}
     variable sessions
     variable sessionMs 43200000
+    # serve --secret-login: the sign-in with the shared secret.
+    variable secretLogin 0
     variable holds
     variable on {}
 }
@@ -79,7 +81,8 @@ proc jcode::daemon::start {state addr port} {
     if {[dict exists $config cloud]} {
         jcode::cloud::configure [dict get $config cloud] $::jcode::daemon::src $::jcode::daemon::runner $::jcode::provider::home
     }
-    set code [jcode::web::init $state [origin]]
+    set code [jcode::web::init $state [origin] [expr {[dict exists $config secret_login] && [string is true -strict [dict get $config secret_login]]
+        || $::jcode::daemon::secretLogin}]]
     return [list $srv $code]
 }
 
@@ -206,6 +209,16 @@ proc jcode::daemon::Api {req} {
     }
     lassign $parts top id verb
     if {$top eq "cloud"} { return [Cloud $ch $m $id] }
+    # POST /api/secret: a new shared secret, and the end of each session.
+    # Only the token of the state folder (the terminal) may do it.
+    if {$top eq "secret" && $m eq "POST"} {
+        if {[dict get $req who] ne "token"} { return [Err $ch 403 "refused: only the terminal makes a new secret"] }
+        if {![jcode::web::secretOn]} { return [Err $ch 409 "the sign-in with the secret is off: start the daemon with --secret-login"] }
+        jcode::web::NewSecret
+        variable sessions
+        array unset sessions
+        return [Json $ch 200 [jcode::u::jo ok [jcode::u::jb 1] file [jcode::u::js [jcode::web::SecretFile]]]]
+    }
     if {$top ne "agents"} { return [Err $ch 404 "no such path"] }
     if {$id eq ""} {
         if {$m eq "GET"} {

@@ -39,6 +39,16 @@
       <button id="doLogin" class="primary">Sign in with a passkey</button>
     </div>
 
+    <form id="secretWay" class="step" hidden>
+      <h2>Or sign in with the secret</h2>
+      <input type="text" name="username" value="jcode" autocomplete="username" hidden>
+      <label for="secretIn">Shared secret</label>
+      <input id="secretIn" type="password" autocomplete="current-password" spellcheck="false" aria-describedby="secretHelp secretErr">
+      <p id="secretHelp" class="help">The file web-secret of the state folder holds it. <code>jcode secret</code> names the file.</p>
+      <p id="secretErr" class="err" role="alert"></p>
+      <button id="doSecret" type="submit">Sign in with the secret</button>
+    </form>
+
     <div id="busy" class="busy" hidden aria-live="polite"><span class="spin" aria-hidden="true"></span><span id="busyText">Scan the QR code with your phone.</span></div>
     <p id="authMsg" class="msg" role="status"></p>
   </div>

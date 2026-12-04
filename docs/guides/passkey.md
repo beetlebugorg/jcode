@@ -26,6 +26,19 @@ The browser on the computer can use a passkey on a phone through the "hybrid" si
 > [!NOTE]
 > The tests check the sign-in with the virtual authenticator of Chromium ([tests/browser.mjs](https://github.com/beetlebugorg/jcode/blob/main/tests/browser.mjs)). The sign-in with a real phone is not tested yet.
 
+## Sign in with a shared secret
+
+Use this way when a passkey does not work, for example when the phone refuses the passkey.
+
+1. Start the daemon with `jcode serve --secret-login`, or set `"secret_login": true` in the config of the state folder.
+2. The daemon makes a random secret and writes it to the file `web-secret` of the state folder (mode 0600). Its log names the file, not the secret.
+3. Run `jcode secret` to see the path of the file. Copy the secret from the file.
+4. On the sign-in page, put the secret in "Shared secret" and select "Sign in with the secret". A password manager can keep it.
+
+A restart of the daemon keeps the same secret. `jcode secret --new` makes a new secret and ends each session of the page. Five wrong tries lock this way for 10 minutes.
+
+The secret is weaker than a passkey: each copy of it can sign in. To turn it off, start the daemon with no `--secret-login`, and remove `secret_login` from the config. Then delete the file `web-secret`.
+
 ## What the page checks
 
 - The page opens at `http://localhost:PORT/`. A request with another `Host` header gets the status 421, and `127.0.0.1` gets a redirect to `localhost`.

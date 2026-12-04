@@ -95,6 +95,7 @@ switch [dict get $plan cmd] {
         if {$bind ni {127.0.0.1 localhost}} {
             stop "this version binds only 127.0.0.1: a passkey on another host needs HTTPS, and the daemon has no TLS server" 2
         }
+        set jcode::daemon::secretLogin [dict exists $plan secret-login]
         if {[catch {jcode::daemon::start [dict get $plan state] 127.0.0.1 $port} r]} {
             # With no --port, a port in use gives way to a free one: the
             # clients read the port from the state folder.
@@ -104,6 +105,7 @@ switch [dict get $plan cmd] {
         lassign $r srv code
         puts "$::jcode::NAME [set ::jcode::VERSION]: http://localhost:$::jcode::daemon::port/ state [dict get $plan state]"
         if {$code ne ""} { puts "one-time code for the first passkey: $code" }
+        if {[jcode::web::secretOn]} { puts "the sign-in with a shared secret is on: the secret is in [jcode::web::SecretFile]" }
         flush stdout
         vwait forever
     }
