@@ -69,5 +69,10 @@ test pr-5 {the body has the report, the cost, and the issue} -body {
 Fixes #2}
 
 test pr-label {the label of a model is its name and version} -body {
-    lmap m {us.amazon.ergo-1.0 claude-opus-5-5 fable-5.2 anthropic.claude-sonnet-4-5-v1 fake:/x/f.json} { jcode::pr::ModelLabel $m }
-} -result {ergo-1.0 opus-5.5 fable-5.2 sonnet-4.5 json}
+    lmap m {us.amazon.ergo-1.0 claude-opus-5-5 fable-5.2 anthropic.claude-sonnet-4-5-v1 fake:/x/f.json deepseek.v3.2} { jcode::pr::ModelLabel $m }
+} -result {ergo-1.0 opus-5.5 fable-5.2 sonnet-4.5 json deepseek-v3.2}
+
+test pr-deepseek-text {the markup of a DeepSeek tool call at the end of a text goes; the tool call stays} -body {
+    set d [jcode::provider::Parts [ztcl::json parse -typed "{\"role\":\"assistant\",\"content\":\[{\"text\":\"I read it.\\n\\n<\uff5cDSML\uff5cfunction_calls\"},{\"toolUse\":{\"toolUseId\":\"t1\",\"name\":\"read_file\",\"input\":{\"path\":\"m.tcl\"}}}\]}"]]
+    list [dict get $d texts] [lindex [dict get $d uses] 0 1]
+} -result {{{I read it.}} read_file}

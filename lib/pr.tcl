@@ -110,6 +110,8 @@ proc jcode::pr::run {meta cost issue dry tmp {note ""}} {
 proc jcode::pr::ModelLabel {id} {
     set id [string tolower [lindex [split $id /:] end]]
     regsub {^(us|eu|apac|global)\.} $id "" id
+    # deepseek.v3.2 → deepseek-v3.2: the version alone names no model.
+    if {[regexp {^([a-z]+)\.(v[0-9][0-9.]*)$} $id -> vendor v]} { return $vendor-$v }
     regsub {^[a-z]+\.} $id "" id
     regsub {^(claude|anthropic)-} $id "" id
     regsub -- {-v[0-9]+$} $id "" id

@@ -14,7 +14,7 @@ The file `config.json` of the state folder is optional. It is a JSON object. The
 | `idle_timeout` | The default of `--idle-timeout`, in seconds. | 300 |
 | `exec_timeout` | The default of `--exec-timeout`, in seconds. | 1800 |
 | `mem` | The default of `--mem`, in bytes. | none |
-| `prices` | For each model id, the USD of 1M tokens: `in`, `out`, `cache_read`, `cache_write`. It replaces the default list. | `us.amazon.ergo-1.0`: 1.10, 3.30, 0.033, 1.375 |
+| `prices` | For each model id, the USD of 1M tokens: `in`, `out`, `cache_read`, `cache_write`. It replaces the default list. | `us.amazon.ergo-1.0`: 1.10, 3.30, 0.033, 1.375; `deepseek.v3.2`: 0.62, 1.85, 0, 0 (it has no prompt cache) |
 
 ```json
 {"isolation": "process", "region": "us-east-1", "max_turns": 60,

@@ -28,7 +28,8 @@ namespace eval jcode::daemon {
     # cache write).
     variable defaults {isolation process region us-east-1 max_turns 40 max_tokens 400000 max_out 4096
         idle_timeout 300 exec_timeout 1800 mem ""
-        prices {us.amazon.ergo-1.0 {in 1.10 out 3.30 cache_read 0.033 cache_write 1.375}}}
+        prices {us.amazon.ergo-1.0 {in 1.10 out 3.30 cache_read 0.033 cache_write 1.375}
+            deepseek.v3.2 {in 0.62 out 1.85 cache_read 0 cache_write 0}}}
     variable sessions
     variable sessionMs 43200000
     # serve --secret-login: the sign-in with the shared secret.

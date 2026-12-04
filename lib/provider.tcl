@@ -48,7 +48,12 @@ proc jcode::provider::Parts {msgTree} {
     set uses {}
     foreach block [lindex [jcode::u::tget $msgTree content] 1] {
         set t [jcode::u::tget $block text]
-        if {$t ne ""} { lappend texts [jcode::u::tval $t] }
+        # DeepSeek V3.2 ends a text before a tool call with the start of
+        # its own markup of a call; the call itself is a toolUse block.
+        if {$t ne ""} {
+            set t [regsub "\\s*<\uff5cDSML\uff5c.*$" [jcode::u::tval $t] ""]
+            if {$t ne ""} { lappend texts $t }
+        }
         set u [jcode::u::tget $block toolUse]
         if {$u ne ""} {
             set in [jcode::u::parse [ztcl::json encode -typed [jcode::u::tget $u input]]]
