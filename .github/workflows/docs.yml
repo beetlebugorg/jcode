@@ -44,6 +44,8 @@ jobs:
           TMPDIR="$RUNNER_TEMP/shots" node tools/shots.mjs "$(command -v google-chrome)" "$(command -v ztcl)" docs/images
       - name: Build the site
         run: '"$RUNNER_TEMP/fm/build/flight-manual" build -strict _site'
+      - name: Add the 404 page of the lamplighter
+        run: cp "$GITHUB_WORKSPACE/.github/pages-404.html" "$GITHUB_WORKSPACE/_site/404.html"
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: _site
