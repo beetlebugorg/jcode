@@ -8,7 +8,7 @@ url     https://beetlebug.org/jcode/
 description {jcode runs coding agents in the background, each in a sandbox, for a coordinator.}
 summary {jcode is an agent harness in Tcl on ztcl. A daemon runs coding agents in the background, each in one work folder at an isolation level. A coordinator talks to them with a command line, a terminal client, a window client, or a web page with a passkey sign-in.}
 repo    https://github.com/beetlebugorg/jcode
-style   beetlebug
+style   docs/style
 logo    brand/mark.svg
 icons   {brand/mark.svg}
 assets  {docs/images images}
