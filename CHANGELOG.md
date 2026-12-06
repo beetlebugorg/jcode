@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The docs site uses the shared sizes of the beetlebug sites, from Flight Manual at a new commit: the side margin, the width of the text, the body text, and the headings are those of beetlebug.org. A click from another beetlebug site moves nothing.
 - The isolation level `cloud`: one agent on its own EC2 Spot instance, which ends after the one task. The commits come back as the branch `jcode/ID`. Each AWS call assumes the role `jcode-caller`. `jcode cloud ls` and `jcode cloud reap`, and the limits `max_instances`, `day_usd`, and `limit_s`. A fake driver runs the same protocol on this machine for the tests.
 - `jcode` with no command: a chat with a new agent in the current folder (`jcode TEXT`, `jcode -c`, `jcode ls`, `jcode config`).
 - The project is now jcode: the program, the command, the Tcl namespace `jcode`, the repository, and the site. With no state folder `~/.local/state/jcode`, jcode uses the folder `~/.local/state/roost` of an earlier install. jcode reads no environment variable of the old name, so no variable changes.
