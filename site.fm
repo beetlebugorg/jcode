@@ -2,14 +2,17 @@
 #
 #   node tools/shots.mjs CHROMIUM ZTCL docs/images   # the pictures
 #   flight-manual build -strict _site
+#
+# style/ is the style beetlebug of Flight Manual with the header of the
+# beetlebug site kit (https://beetlebug.org/kit/): bb.css, bb.js, fonts/.
+# The font files come from the kit at the build (.github/workflows/docs.yml).
 format  1
 title   jcode
 url     https://beetlebug.org/jcode/
 description {jcode runs coding agents in the background, each in a sandbox, for a coordinator.}
 summary {jcode is an agent harness in Tcl on ztcl. A daemon runs coding agents in the background, each in one work folder at an isolation level. A coordinator talks to them with a command line, a terminal client, a window client, or a web page with a passkey sign-in.}
 repo    https://github.com/beetlebugorg/jcode
-style   beetlebug
-logo    brand/mark.svg
+style   style
 icons   {brand/mark.svg}
 assets  {docs/images images}
 panel   1

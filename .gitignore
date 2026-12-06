@@ -14,3 +14,7 @@ docs/images/
 *.gif
 *.webp
 docs/dev/ux/*.svg
+# The fonts of the beetlebug site kit come from beetlebug.org/kit/ at the
+# docs build (.github/workflows/docs.yml).
+style/fonts/*.ttf
+style/fonts/*.woff2

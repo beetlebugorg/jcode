@@ -37,6 +37,20 @@ jobs:
           git fetch -q --depth 1 https://github.com/beetlebugorg/flight-manual "$FLIGHT_MANUAL_COMMIT"
           git checkout -q FETCH_HEAD
           ztcl build
+      # The fonts of the beetlebug site kit (style/fonts/): the repository
+      # has no binary file, so the build gets them from the kit.
+      - name: Get the fonts of the site kit
+        run: |
+          cd style/fonts
+          for f in Inter-Bold.ttf Inter-Regular.ttf IBMPlexMono-Bold-Latin1.woff2 IBMPlexMono-Regular-Latin1.woff2; do
+            curl -fsSLO "https://beetlebug.org/kit/fonts/$f"
+          done
+          sha256sum -c - <<'EOF'
+          288316099b1e0a47a4716d159098005eef7c0066921f34e3200393dbdb01947f  Inter-Bold.ttf
+          40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82  Inter-Regular.ttf
+          e256c6e8225a8792d0274ac83ead8d668b3c0668f9bd8d36a57a56594ef777e5  IBMPlexMono-Bold-Latin1.woff2
+          e8993d946649b9d01abb1ed06d574b19d8ea3e66b5c3948602db335c44c18e56  IBMPlexMono-Regular-Latin1.woff2
+          EOF
       - name: Make the pictures
         run: |
           mkdir -p "$RUNNER_TEMP/shots"
