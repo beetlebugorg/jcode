@@ -16,7 +16,7 @@ env:
   # ztcl 1.0.0-beta.8 has ztcl::markdown, which Flight Manual needs.
   ZTCL_VERSION: "1.0.0-beta.8"
   ZTCL_SHA256: "09b18d941cb8610edd3cd03081487031b2f3b6a852fde4a76af77749c3bddb63"
-  FLIGHT_MANUAL_COMMIT: "5501d885eca25c83f9cfc9b32cd67c04056872e3"
+  FLIGHT_MANUAL_COMMIT: "20e0416be885de1c203101518a677064f47c5dce"
 jobs:
   build:
     name: Build the site
