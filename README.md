@@ -54,7 +54,8 @@ jcode is experimental, version 0.1.0, with no release yet.
 
 - Works: the agent loop, the levels `none` and `process`, the command line, the terminal client, the web page, and the cost of each agent.
 - Works with limits: the level `vm` (a new guest for each command), and the passkey sign-in (it needs a ztcl with `ztcl::crypto`, in no release yet).
-- Not done: providers other than Bedrock, and a level for a cloud host.
+- Providers: AWS Bedrock, and a server with the chat completions API of OpenAI on plain HTTP, such as llama.cpp (`--model openai:127.0.0.1:8089`).
+- Not done: a level for a cloud host.
 
 ## Links
 
