@@ -15,6 +15,10 @@
 # MODEL picks the provider:
 #   fake:PATH   The fake provider for tests. PATH is a JSON array of
 #               steps. Step N is the reply to model call N.
+#   openai:HOST:PORT  A server with the chat completions API of OpenAI on
+#               plain HTTP, such as llama.cpp's llama-server on the local
+#               machine. The request and the reply are converted from and
+#               to the Converse form, so the rest of jcode sees one form.
 #   anything    A model id of AWS Bedrock. With `ztcl::crypto hmac` and
 #               `ztcl::tls`, the call is HTTPS, signed with SigV4 in Tcl
 #               (sigv4.tcl). Without them, the `aws` program is the
@@ -34,6 +38,9 @@ namespace eval jcode::provider {
 proc jcode::provider::call {model req} {
     if {[string match fake:* $model]} {
         return [Fake [string range $model 5 end] $req]
+    }
+    if {[string match openai:* $model]} {
+        return [OpenAI [string range $model 7 end] $req]
     }
     Bedrock $model $req
 }
@@ -166,5 +173,156 @@ proc jcode::provider::FakeReply {step n} {
         set x [jcode::u::tval [jcode::u::tget $step $k]]
         dict set d $k [expr {$x eq "" ? $v : $x}]
     }
+    return $d
+}
+
+# The text of the content of a toolResult block: its text items, and
+# each json item as JSON text.
+proc jcode::provider::ResultText {content} {
+    set out {}
+    foreach item [lindex $content 1] {
+        set t [jcode::u::tget $item text]
+        if {$t ne ""} { lappend out [jcode::u::tval $t]; continue }
+        set j [jcode::u::tget $item json]
+        if {$j ne ""} { lappend out [ztcl::json encode -typed $j] }
+    }
+    join $out \n
+}
+
+# The messages of a chat completions request from the system text and
+# the Converse messages (JSON texts).
+proc jcode::provider::ChatMessages {system messages} {
+    set u jcode::u
+    set out [list [${u}::jo role [${u}::js system] content [${u}::js $system]]]
+    foreach m $messages {
+        set tree [ztcl::json parse -typed $m]
+        set role [${u}::tval [${u}::tget $tree role]]
+        set texts {}
+        set calls {}
+        foreach block [lindex [${u}::tget $tree content] 1] {
+            set t [${u}::tget $block text]
+            if {$t ne ""} { lappend texts [${u}::tval $t] }
+            set use [${u}::tget $block toolUse]
+            if {$use ne ""} {
+                lappend calls [${u}::jo id [${u}::js [${u}::tval [${u}::tget $use toolUseId]]] type [${u}::js function] \
+                    function [${u}::jo name [${u}::js [${u}::tval [${u}::tget $use name]]] \
+                        arguments [${u}::js [ztcl::json encode -typed [${u}::tget $use input]]]]]
+            }
+            set res [${u}::tget $block toolResult]
+            if {$res ne ""} {
+                lappend out [${u}::jo role [${u}::js tool] tool_call_id [${u}::js [${u}::tval [${u}::tget $res toolUseId]]] \
+                    content [${u}::js [ResultText [${u}::tget $res content]]]]
+            }
+        }
+        if {$role eq "assistant"} {
+            set fields [list role [${u}::js assistant] content [${u}::js [join $texts \n]]]
+            if {[llength $calls]} { lappend fields tool_calls [${u}::jl $calls] }
+            lappend out [${u}::jo {*}$fields]
+        } elseif {[llength $texts]} {
+            lappend out [${u}::jo role [${u}::js user] content [${u}::js [join $texts \n]]]
+        }
+    }
+    return $out
+}
+
+# The tools of a chat completions request from the toolConfig JSON.
+proc jcode::provider::ChatTools {toolConfig} {
+    set u jcode::u
+    set out {}
+    foreach t [lindex [${u}::tget [ztcl::json parse -typed $toolConfig] tools] 1] {
+        set spec [${u}::tget $t toolSpec]
+        lappend out [${u}::jo type [${u}::js function] function [${u}::jo \
+            name [${u}::js [${u}::tval [${u}::tget $spec name]]] \
+            description [${u}::js [${u}::tval [${u}::tget $spec description]]] \
+            parameters [ztcl::json encode -typed [${u}::tget $spec inputSchema json]]]]
+    }
+    return $out
+}
+
+# A POST of JSON on plain HTTP. It yields until the whole reply is in.
+proc jcode::provider::Post {host port path body} {
+    set bytes [encoding convertto utf-8 $body]
+    if {[catch {
+        set ch [socket $host $port]
+        fconfigure $ch -translation binary -buffering full -blocking 0
+        puts -nonewline $ch "POST $path HTTP/1.1\r\nHost: $host:$port\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: [string length $bytes]\r\n\r\n$bytes"
+        flush $ch
+    } e]} {
+        catch {close $ch}
+        return [dict create status 0 error "the connection to $host:$port: $e"]
+    }
+    set data ""
+    fileevent $ch readable [list [info coroutine] more]
+    jcode::isolate::Running [list sock $ch ""]
+    while 1 {
+        yield
+        if {[catch {append data [read $ch]} e]} { set err $e; break }
+        if {[eof $ch]} break
+    }
+    jcode::isolate::Running ""
+    catch {close $ch}
+    if {[info exists err]} { return [dict create status 0 error "the reply of $host:$port: $err"] }
+    set end [string first \r\n\r\n $data]
+    if {$end < 0 || ![regexp {^HTTP/1\.[01] (\d+)} $data -> code]} {
+        return [dict create status 0 error "a bad reply of $host:$port"]
+    }
+    set head [string range $data 0 $end]
+    set rest [string range $data [expr {$end + 4}] end]
+    if {[regexp -nocase {\ntransfer-encoding:\s*chunked} $head]} {
+        if {[catch {jcode::sigv4::Unchunk $rest} rest]} { return [dict create status 0 error "a bad chunked reply of $host:$port"] }
+    }
+    dict create status $code body [encoding convertfrom -profile replace utf-8 $rest]
+}
+
+# A call of a chat completions server. ADDR is HOST:PORT.
+proc jcode::provider::OpenAI {addr req} {
+    set u jcode::u
+    if {![regexp {^([^:]+):(\d+)$} $addr -> host port]} { return [Fail "openai: the address must be HOST:PORT: $addr"] }
+    if {[catch {
+        set json [${u}::jo \
+            messages [${u}::jl [ChatMessages [dict get $req system] [dict get $req messages]]] \
+            tools [${u}::jl [ChatTools [dict get $req tools]]] \
+            max_tokens [${u}::jn [dict get $req maxTokens]]]
+    } e]} { return [Fail "the request: $e"] }
+    set r [Post $host $port /v1/chat/completions $json]
+    if {[dict get $r status] != 200} {
+        set why [expr {[dict exists $r error] ? [dict get $r error] : "status [dict get $r status]: [jcode::u::line [dict get $r body] 400]"}]
+        return [Fail "openai: $why"]
+    }
+    if {[catch {ChatReply [dict get $r body]} d]} { return [Fail "openai: a bad reply: $d"] }
+    return $d
+}
+
+# The dict of a chat completions reply, as `Reply` gives for Converse.
+proc jcode::provider::ChatReply {body} {
+    set u jcode::u
+    set tree [ztcl::json parse -typed $body]
+    set choice [${u}::tget $tree choices 0]
+    set msg [${u}::tget $choice message]
+    if {$msg eq ""} { error "a reply with no message" }
+    set blocks {}
+    set text [string trim [${u}::tval [${u}::tget $msg content]]]
+    if {$text ne ""} { lappend blocks [${u}::jo text [${u}::js $text]] }
+    set i 0
+    foreach c [lindex [${u}::tget $msg tool_calls] 1] {
+        incr i
+        set id [${u}::tval [${u}::tget $c id]]
+        if {$id eq ""} { set id call$i }
+        set args [${u}::tval [${u}::tget $c function arguments]]
+        if {$args eq "" || ![ztcl::json valid $args]} { set args "{}" }
+        lappend blocks [${u}::jo toolUse [${u}::jo toolUseId [${u}::js $id] \
+            name [${u}::js [${u}::tval [${u}::tget $c function name]]] input $args]]
+    }
+    if {![llength $blocks]} { lappend blocks [${u}::jo text [${u}::js "(no text)"]] }
+    set d [Parts [ztcl::json parse -typed [${u}::jo role [${u}::js assistant] content [${u}::jl $blocks]]]]
+    dict set d ok 1
+    set why [${u}::tval [${u}::tget $choice finish_reason]]
+    dict set d stop [expr {$i > 0 ? "tool_use" : ($why eq "length" ? "max_tokens" : "end_turn")}]
+    foreach {k key} {in prompt_tokens out completion_tokens} {
+        set n [${u}::tval [${u}::tget $tree usage $key]]
+        dict set d $k [expr {[string is integer -strict $n] ? $n : 0}]
+    }
+    dict set d cache_read 0
+    dict set d cache_write 0
     return $d
 }
