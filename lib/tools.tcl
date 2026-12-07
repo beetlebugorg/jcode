@@ -207,7 +207,10 @@ proc jcode::tools::Do {root iso name in} {
 # gives the new file the permissions of the old one (such as the
 # execute bit).
 proc jcode::tools::Keep {p script} {
-    set old [expr {[file isfile $p] && $::tcl_platform(platform) eq "unix" ? [file attributes $p -permissions] : ""}]
+    # The mode stays text, such as 00644: expr would read it as a number,
+    # and in Tcl 9 a leading 0 is decimal, so 00644 became the mode 644.
+    set old ""
+    if {[file isfile $p] && $::tcl_platform(platform) eq "unix"} { set old [file attributes $p -permissions] }
     uplevel 1 $script
     if {$old ne ""} { file attributes $p -permissions $old }
 }
