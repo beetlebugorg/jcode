@@ -31,3 +31,5 @@ The kill reaches the command and each process of its process group. At the level
 ## check
 
 `--check unit='zig build test'` gives the tool `check` with the name `unit`. The check runs on the host, at the level `none`, in the work folder, with the idle and time limits of the agent. The agent gives only the name, so it cannot change the command. It can change the files that the command reads, such as a test or a `Makefile`.
+
+A check whose command ends in ` ...` takes words in the input `args`, separated by spaces: `--check queue='./dev queue ...'` and the input `{"name": "queue", "args": "done cloud-worker1"}` run `./dev queue 'done' 'cloud-worker1'`. Each word has at most 80 characters, and only letters, digits, and the characters `_ . # / : @ + = , -`, so the agent cannot add a shell command. A check has at most 16 words. A check without ` ...` refuses words. A coordinator agent uses such checks as its tools, for example the commands of `./dev coord tools` of ztcl (jcode#41).

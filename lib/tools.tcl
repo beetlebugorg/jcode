@@ -61,7 +61,7 @@ proc jcode::tools::config {run {checks {}}} {
     }
     if {[llength $checks]} {
         lappend t [Spec check "Run a check of the coordinator in the work folder, such as the tests, and get its output. The names: [join $checks {, }]." \
-            {name string "The name of the check."} {name}]
+            {name string "The name of the check." args string "Only for a check that takes words: the words, separated by spaces. Each word has only letters, digits, and the characters _ . # / : @ + = , -."} {name}]
     }
     lappend t [Spec finish "Give the final report and end the work. Call it once, when the work is done. The report says what changed, what passed, and what is open." \
         {report string "The final report."} {report}]
@@ -79,8 +79,11 @@ proc jcode::tools::call {root iso name in {checks {}}} {
         if {![dict exists $checks $n]} {
             return [dict create ok 0 text "error: no check \"[jcode::u::line $n 40]\": use one of [join [dict keys $checks] {, }]"]
         }
+        if {[catch {CheckCommand [dict get $checks $n] [expr {[dict exists $in args] ? [dict get $in args] : ""}]} cmd]} {
+            return [dict create ok 0 text "error: $cmd"]
+        }
         set h [dict merge $iso [dict create level none mode all]]
-        set r [jcode::isolate::run $h [dict get $checks $n]]
+        set r [jcode::isolate::run $h $cmd]
         return [dict create ok [expr {[dict get $r code] == 0}] text "exit [dict get $r code]\n[dict get $r output]"]
     }
     if {$name eq "run"} {
@@ -94,6 +97,24 @@ proc jcode::tools::call {root iso name in {checks {}}} {
         return [dict create ok 0 text "error: $r"]
     }
     return $r
+}
+
+# The command of a check with the words WORDS. A check whose command ends
+# in " ..." takes words: each one goes on the end of the command, in
+# single quotes. A word has only letters, digits, and _ . # / : @ + = , -
+# so the agent cannot add a shell command. Other checks take no words.
+proc jcode::tools::CheckCommand {command words} {
+    set ws [regexp -all -inline {\S+} $words]
+    if {![regexp {^(.*)\s\.\.\.$} $command -> base]} {
+        if {[llength $ws]} { error "this check takes no words" }
+        return $command
+    }
+    if {[llength $ws] > 16} { error "at most 16 words" }
+    foreach w $ws {
+        if {![regexp {^[A-Za-z0-9_.#/:@+=,-]{1,80}$} $w]} { error "a bad word \"[jcode::u::line $w 40]\"" }
+        append base " '$w'"
+    }
+    return $base
 }
 
 proc jcode::tools::Arg {in key {default ""}} {

@@ -96,3 +96,12 @@ test tools-outline {outline gives the definitions and the headings with their li
         [lindex [tool read_file {path big.txt offset 390 limit 2}] 1]
 } -result {{o.tcl 1 3 6 7} {line 300} {... (the file has 400 lines; this is lines 1 to 300: use outline, or offset and limit)} {line 390
 line 391}}
+
+test tools-check-words {a check that ends in " ..." takes checked words; another check takes none} -body {
+    set c {./dev queue ...}
+    list [jcode::tools::CheckCommand $c ""] [jcode::tools::CheckCommand $c "done cloud-worker1"] \
+        [catch {jcode::tools::CheckCommand $c {done x;rm}} e1] $e1 \
+        [catch {jcode::tools::CheckCommand $c {a $(id)}} e2] $e2 \
+        [jcode::tools::CheckCommand {zig build test} ""] \
+        [catch {jcode::tools::CheckCommand {zig build test} x} e3] $e3
+} -result {{./dev queue} {./dev queue 'done' 'cloud-worker1'} 1 {a bad word "x;rm"} 1 {a bad word "$(id)"} {zig build test} 1 {this check takes no words}}
