@@ -1,9 +1,12 @@
-title: ""
+# The fields of an idea of ISSUES.md. Work starts only with the approval of the owner.
+name: Idea
+description: A change or a new feature, with the facts for the decision.
+labels: [idea, needs-triage]
 body:
   - type: markdown
     attributes:
       value: |
-        Read [DISCUSSIONS.md](https://github.com/beetlebugorg/jcode/blob/main/DISCUSSIONS.md) first.
+        The format is in [ISSUES.md](https://github.com/beetlebugorg/jcode/blob/main/ISSUES.md). Search the issues first.
   - type: textarea
     id: use
     attributes:

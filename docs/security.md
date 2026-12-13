@@ -1,6 +1,6 @@
 # Security
 
-Report a security problem in private, with [a new security advisory](https://github.com/beetlebugorg/jcode/security/advisories/new). Do not use a Discussion or an issue for it. A problem of ztcl itself (an isolation level, a capability, a limit) goes to [the advisories of ztcl](https://github.com/beetlebugorg/ztcl/security/advisories/new).
+Report a security problem in private, with [a new security advisory](https://github.com/beetlebugorg/jcode/security/advisories/new). Do not use an issue for it. A problem of ztcl itself (an isolation level, a capability, a limit) goes to [the advisories of ztcl](https://github.com/beetlebugorg/ztcl/security/advisories/new).
 
 ## What jcode can reach
 

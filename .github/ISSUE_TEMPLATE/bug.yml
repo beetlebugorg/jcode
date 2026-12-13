@@ -1,9 +1,12 @@
-title: ""
+# The fields of a bug of ISSUES.md. Work starts only with the approval of the owner.
+name: Bug
+description: A fault that jcode shows, with the facts to see it again.
+labels: [bug, needs-triage]
 body:
   - type: markdown
     attributes:
       value: |
-        Read [DISCUSSIONS.md](https://github.com/beetlebugorg/jcode/blob/main/DISCUSSIONS.md) first. Do not report a security problem here.
+        The format is in [ISSUES.md](https://github.com/beetlebugorg/jcode/blob/main/ISSUES.md). Search the issues first. Do not report a security problem here.
   - type: input
     id: version
     attributes:

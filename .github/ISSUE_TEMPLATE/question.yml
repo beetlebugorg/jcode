@@ -1,0 +1,20 @@
+# The fields of a question of ISSUES.md. Work starts only with the approval of the owner.
+name: Question
+description: A question about the README, the design page, or the reference.
+labels: [question, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The format is in [ISSUES.md](https://github.com/beetlebugorg/jcode/blob/main/ISSUES.md). Search the issues first. The answer can become a change of a page.
+  - type: input
+    id: read
+    attributes:
+      label: What you read first
+      description: "The README, the design page, or the reference."
+  - type: textarea
+    id: question
+    attributes:
+      label: The question
+    validations:
+      required: true
