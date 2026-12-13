@@ -1431,7 +1431,7 @@ proc jcode::cloud::worker {store job dir} {
     exec git -C $work config user.email [dict get $j user_email]
     set from [expr {[dict exists $j start] && [dict get $j start] ne "" ? [dict get $j start] : [dict get $j base]}]
     exec git -C $work checkout --quiet -B jcode-work $from 2>@1
-    set jcode::provider::region [dict get $j region]
+    set ::jcode::provider::region [dict get $j region]
     jcode::agent::init [file join $dir state]
     set id [jcode::agent::start [dict create model [dict get $j model] dir $work brief [dict get $j brief] level none \
         run [dict get $j run] max_turns [dict get $j max_turns] max_tokens [dict get $j max_tokens] \

@@ -47,8 +47,8 @@ set ::dpid [serve $::dst]
 set token [string trim [jcode::u::slurp [file join $::dst token]]]
 
 test daemon-1 {the token file has the mode 0600, and the state folder 0700} -body {
-    list [file attributes [file join $::dst token] -permissions] [file attributes $::dst -permissions]
-} -result {00600 00700}
+    list [perm [file join $::dst token]] [perm $::dst]
+} -result {600 700}
 
 test daemon-2 {start, wait for the question, read, send the answer, wait for the end} -constraints coroutine -body {
     set id [cli start --dir $::dw --model fake:$fake --brief $brief --isolation none]

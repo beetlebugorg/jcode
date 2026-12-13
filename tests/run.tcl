@@ -45,6 +45,14 @@ set ::tmpRoot [file join $::tmpBase jcode-tests-[pid]]
 file mkdir $::tmpRoot
 
 # A new empty folder for a test.
+# The permission bits of a file in octal, such as 600: `file attributes
+# -permissions` gives 00600 in the form of Tcl 8 and 0o600 in the form of
+# Tcl 9, with the bits of the type of a folder in Tcl 9.
+proc perm {path} {
+    set p [regsub {^0o?} [file attributes $path -permissions] ""]
+    format %o [expr {[scan $p %o] & 0o7777}]
+}
+
 proc tmpdir {name} {
     set d [file join $::tmpRoot $name-[incr ::tmpSeq]]
     file mkdir $d

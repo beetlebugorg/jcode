@@ -72,7 +72,7 @@ proc jcode::daemon::start {state addr port} {
     set ::jcode::daemon::state [file normalize $state]
     set token [Token $state]
     set config [Config $state]
-    set jcode::provider::region [dict get $config region]
+    set ::jcode::provider::region [dict get $config region]
     array unset sessions
     jcode::agent::init $state
     set srv [jcode::http::serve $addr $port jcode::daemon::Handle]

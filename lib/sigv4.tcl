@@ -54,7 +54,7 @@ proc jcode::sigv4::Mac {key text} {
 proc jcode::sigv4::Enc {text {slash 1}} {
     set out ""
     foreach c [split [encoding convertto utf-8 $text] ""] {
-        if {[string match {[A-Za-z0-9_.~-]} $c] || (!$slash && $c eq "/")} {
+        if {[string match {[-A-Za-z0-9_.~]} $c] || (!$slash && $c eq "/")} {
             append out $c
         } else {
             append out [format %%%02X [scan $c %c]]

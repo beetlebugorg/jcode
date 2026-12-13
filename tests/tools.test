@@ -79,10 +79,10 @@ test tools-10 {write_file and edit_file keep the permissions of the file} -const
     jcode::u::spit $::w/x.sh "echo a\n"
     file attributes $::w/x.sh -permissions 00755
     tool write_file {path x.sh content "echo b\n"}
-    set a [file attributes $::w/x.sh -permissions]
+    set a [perm $::w/x.sh]
     tool edit_file {path x.sh old b new c}
-    list $a [file attributes $::w/x.sh -permissions] [jcode::u::slurp $::w/x.sh]
-} -result {00755 00755 {echo c
+    list $a [perm $::w/x.sh] [jcode::u::slurp $::w/x.sh]
+} -result {755 755 {echo c
 }}
 
 test tools-outline {outline gives the definitions and the headings with their lines, and a read with no limit stops at 300 lines} -body {
