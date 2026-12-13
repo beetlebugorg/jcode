@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: MIT
+#
+# jcode coordinate: the lines of a tick, with a fake `dev` and a fake
+# send command. No test calls a model or a real project.
+
+proc coordDir {body} {
+    set d [tmpdir coord]
+    jcode::u::spit $d/dev "#!/bin/sh\n$body\n"
+    file attributes $d/dev -permissions 0755
+    return $d
+}
+
+test coord-1 {send, wake, and a bad line; the send command gets the worker and the text} -body {
+    set d [coordDir {echo 'send w1 {go on}'; echo 'wake {check the queue}'; echo 'what is this words here'; echo 'send w2'}]
+    jcode::u::spit $d/send.sh "#!/bin/sh\necho \"\$@\" >> $d/sent.txt\n"
+    file attributes $d/send.sh -permissions 0755
+    set r [jcode::coord::tick $d $d/send.sh]
+    list $r [string trim [jcode::u::slurp $d/sent.txt]]
+} -match glob -result {{{sent w1: go on} {wake: check the queue} {bad line: what is this words here} {bad line: send w2}} {w1 go on}}
+
+test coord-2 {with no --send, a send line is printed} -body {
+    set d [coordDir {echo 'send w1 {go on}'}]
+    jcode::coord::tick $d ""
+} -result {{send w1: go on}}
+
+test coord-3 {a failed send prints a line and the tick goes on} -body {
+    set d [coordDir {echo 'send w1 a'; echo 'wake b'}]
+    jcode::u::spit $d/send.sh "#!/bin/sh\necho no >&2\nexit 1\n"
+    file attributes $d/send.sh -permissions 0755
+    jcode::coord::tick $d $d/send.sh
+} -result {{send failed w1: no} {wake: b}}
+
+test coord-4 {a tick that exits 1 prints its last line} -body {
+    set d [coordDir {echo first; echo 'it broke'; exit 1}]
+    jcode::coord::tick $d ""
+} -result {{tick failed: it broke}}
+
+test coord-5 {--once through the command line} -body {
+    set d [coordDir {echo 'wake x'}]
+    set plan [jcode::cli::parse [list coordinate --dir $d --once] [tmpdir coordhome]]
+    jcode::cli::run $plan
+} -result {wake: x}
