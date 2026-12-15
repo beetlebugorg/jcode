@@ -162,6 +162,28 @@ test cloud-9 {cloud run: one command with no model, its log, its exit code, its 
 catch {exec kill $::cpid}
 set jcode::cloud::conf ""
 
+test cloud-warm {cloud run with warm_s: the next job of the same name takes the warm box, with no tree of the job before it; another name gets a new box} -constraints linux -body {
+    set st [tmpdir cwst]
+    set store [tmpdir cwstore]
+    jcode::u::spit $st/config.json [jcode::u::jo isolation [jcode::u::js none] cloud [jcode::u::jo driver [jcode::u::js fake] \
+        store [jcode::u::js $store] poll_ms [jcode::u::jn 300] warm_s [jcode::u::jn 30]]]
+    set runs {}
+    foreach {name cmd} {a {echo one > left.txt; echo first} a {ls left.txt 2>&1 | head -n 1; echo second} b {echo third}} {
+        set out [tmpdir cwout]
+        catch {exec $::ztcl --allow file,channels,exec,socket,clock,event,thread,meter \
+            --exec-env PATH=/usr/bin:/bin --exec-env HOME=$::tmpRoot --tclsh [file join $::srcRoot main.tcl] \
+            --home $::tmpRoot --runner $::ztcl cloud run --state $st --dir $::cw --out $out --name $name --command $cmd} o
+        regexp {jcode: (\S+) } $o -> inst
+        lappend runs [list $inst [regexp {on a warm box} $o] [string trim [jcode::u::slurp $out/log.txt]]]
+    }
+    # The fake boxes wait warm_s for a next job: end them.
+    foreach f [glob -nocomplain $store/instances/*.json] { catch {exec kill [dict get [jcode::u::parse [jcode::u::slurp $f]] pid]} }
+    lassign $runs r1 r2 r3
+    list [expr {[lindex $r1 0] eq [lindex $r2 0]}] [lindex $r1 1] [lindex $r2 1] [lindex $r1 2] [string match "*No such file*second" [lindex $r2 2]] \
+        [expr {[lindex $r3 0] ne [lindex $r1 0]}] [lindex $r3 1]
+} -result {1 0 1 first 1 1 0}
+
+
 test cloud-market {the vCPU of a type, and the markets of a job} -body {
     set e [catch {jcode::cloud::begin x {dir . market cheap}} why]
     set od [catch {jcode::cloud::begin x {dir . market on-demand}} odwhy]

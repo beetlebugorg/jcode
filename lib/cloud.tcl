@@ -41,7 +41,7 @@ namespace eval jcode::cloud {
         max_instances 8 day_usd 20 limit_s 7200 poll_ms 30000 reap_ms 300000 queue_ms 60000 answer_s 1800
         prices {c7g.2xlarge 0.12 t4g.micro 0.004 t4g.small 0.007 t4g.medium 0.014}
         prices_on_demand {c7g.2xlarge 0.29 t4g.micro 0.0084 t4g.small 0.0168 t4g.medium 0.0336 c7a.8xlarge 1.642}
-        market spot spot_vcpu "" spot_reserve 4 pack 1
+        market spot spot_vcpu "" spot_reserve 4 pack 1 warm_s 0
         ztcl_version 1.0.0-beta.8
         ztcl_sha256 "" disk_gb 30}
     variable conf {}
@@ -202,15 +202,20 @@ proc jcode::cloud::CommandJob {store job dir work j cacheS} {
 # lines of the log while the command runs, and gives the exit code of
 # the command.
 proc jcode::cloud::runCmd {o out} {
+    variable conf
     set why [check]
     if {$why ne ""} { error $why }
     set id r[clock seconds]
+    # A warm box of the same name (the agent) and a type of the job takes
+    # the job, with no new instance (`warm_s` of the config).
+    set warm [WarmClaim $o]
+    if {$warm ne ""} { dict set o warm_box $warm }
     set c [begin $id $o]
     set inst [dict get $c instance]
     set p [Key [dict get $c job] out]
     set store [Store]
     file mkdir $out
-    puts "jcode: $inst ([dict get $c instance_type], [dict get $c market]) runs the command; time limit [expr {([dict get $c deadline] - [dict get $c launched]) / 60}] min"
+    puts "jcode: $inst ([dict get $c instance_type], [dict get $c market]) runs the command[expr {$warm ne "" ? " on a warm box" : ""}]; time limit [expr {([dict get $c deadline] - [dict get $c launched]) / 60}] min"
     flush stdout
     set shown 0
     set code ""
@@ -255,7 +260,13 @@ proc jcode::cloud::runCmd {o out} {
         }
     } finally {
         file delete $out/.end
-        catch {terminate $inst}
+        # A job that ended with its exit code leaves its box warm for the
+        # next job of the same name; the box ends itself after warm_s.
+        if {[dict get $conf warm_s] > 0 && [string is integer -strict $code] && [dict exists $o name] && [dict get $o name] ne ""} {
+            WarmAdd $c [dict get $o name]
+        } else {
+            catch {terminate $inst}
+        }
     }
     set secs [expr {[clock seconds] - [dict get $c launched]}]
     puts "jcode: exit $code; the instance ran [expr {($secs + 59) / 60}] min and cost [Usd [dict get $c instance_type] $secs [dict get $c market]] USD"
@@ -1035,14 +1046,17 @@ proc jcode::cloud::begin {id o} {
         }
         set type $big
     }
-    Limits $type $market
+    set warm [expr {[dict exists $o warm_box] ? [dict get $o warm_box] : ""}]
+    # A warm box is an instance that runs already: no new instance counts.
+    if {$warm eq ""} { Limits $type $market }
     set tmp [file join [Tmp] job-[pid]-[incr ::jcode::cloud::seq]]
     file mkdir $tmp/src/lib
     set deadline [expr {[clock seconds] + $limit}]
     set pack [expr {[dict exists $o pack] && [dict get $o pack] ne "" ? [dict get $o pack] : [dict get $conf pack]}]
     if {![string is integer -strict $pack] || $pack < 1 || $pack > 32} { error "a bad pack: $pack (1 to 32 jobs on a box)" }
     set box ""
-    if {$pack > 1} {
+    if {$warm ne ""} { set deadline [dict get $warm deadline] }
+    if {$pack > 1 && $warm eq ""} {
         set box [FindBox $type $pack $limit]
         if {$box ne ""} { set deadline [dict get $box deadline] }
     }
@@ -1065,12 +1079,16 @@ proc jcode::cloud::begin {id o} {
             env [ztcl::json object {*}[concat {*}[lmap {k v} [expr {[dict exists $o env] ? [dict get $o env] : {}}] { list $k [jcode::u::js $v] }]]] \
             answer_s [jcode::u::jn [dict get $conf answer_s]] deadline [jcode::u::jn $deadline] \
             command [jcode::u::js $cmd] result [jcode::u::js [dict get $o result]] \
+            warm_s [jcode::u::jn [expr {$cmd ne "" ? [dict get $conf warm_s] : 0}]] \
             start [jcode::u::js [expr {[dict exists $o start] ? [dict get $o start] : ""}]] \
             max_usd [jcode::u::js [expr {[dict exists $o max_usd] ? [dict get $o max_usd] : ""}]] \
             price [ztcl::json object {*}[concat {*}[lmap {k v} [expr {[dict exists $o price] ? [dict get $o price] : {}}] { list $k [jcode::u::jn $v] }]]] \
             cache [jcode::u::jl [lmap c [Caches $o] { jcode::u::jo name [jcode::u::js [dict get $c name]] dir [jcode::u::js [dict get $c dir]] }]] \
             save [jcode::u::jl [lmap c [Saves $o] { jcode::u::jo name [jcode::u::js [dict get $c name]] dir [jcode::u::js [dict get $c dir]] }]]] 0o600
-        if {$box ne ""} {
+        if {$warm ne ""} {
+            set inst [dict create id [dict get $warm id] prefix [dict get $warm prefix] type [dict get $warm type] market [dict get $warm market]]
+            set disk ""; set market ""
+        } elseif {$box ne ""} {
             set inst [dict create id [dict get $box id] prefix [dict get $box prefix] type [dict get $box type] market [dict get $box market]]
             set disk ""; set market ""
         } else {
@@ -1078,7 +1096,7 @@ proc jcode::cloud::begin {id o} {
             try { set inst [Launch $type $deadline] } finally { set disk ""; set market ""; unset -nocomplain labels }
         }
         set type [dict get $inst type]
-        set job [expr {$pack > 1 ? "[dict get $inst prefix]|$id" : [dict get $inst prefix]}]
+        set job [expr {$warm ne "" ? "[dict get $inst prefix]|w[dict get $warm seq]" : $pack > 1 ? "[dict get $inst prefix]|$id" : [dict get $inst prefix]}]
         set p [Key $job in]
         set store [Store]
         put $store $p/job.json $tmp/job.json
@@ -1091,6 +1109,8 @@ proc jcode::cloud::begin {id o} {
         putText $store $p/control.json [Control 0 0]
         # The worker waits for src.tgz, so it goes last.
         put $store $p/src.tgz $tmp/src.tgz
+        # A warm box reads the name of its next job in in/next.txt.
+        if {$warm ne ""} { putText $store jobs/[dict get $inst prefix]/in/next.txt w[dict get $warm seq] }
         if {$pack > 1} {
             BoxAdd $inst $id $pack $deadline
             # The worker of a new box waits for src.tgz of the box.
@@ -1424,7 +1444,8 @@ proc jcode::cloud::worker {store job dir} {
     exec git clone --quiet $dir/repo.bundle $work 2>@1
     if {[dict exists $j command] && [dict get $j command] ne ""} {
         exec git -C $work checkout --quiet [dict get $j base] 2>@1
-        return [CommandJob $store $job $dir $work $j $cacheS]
+        CommandJob $store $job $dir $work $j $cacheS
+        return [WarmWait $store $job $dir $j]
     }
     if {[dict get $j user_name] eq "" || [dict get $j user_email] eq ""} { error "the job has no git identity" }
     exec git -C $work config user.name [dict get $j user_name]
@@ -1448,6 +1469,111 @@ proc jcode::cloud::worker {store job dir} {
     after 0 jcode::cloud::WorkTick
     vwait ::jcode::cloud::workDone
     Result
+}
+
+# --- Warm boxes -------------------------------------------------------
+# With `warm_s` in the config, the box of a command job (jcode cloud run
+# --name NAME) stays up for warm_s after its job, for the next job of the
+# same name. The daemon keeps the warm boxes in warm.json of its state
+# folder. A job that takes a warm box puts its keys below the prefix of
+# the box as the job P|wN, and then in/next.txt with wN. The worker of
+# the box deletes its job folder (the tree of the last job) and runs the
+# job. With no next job in warm_s, the worker ends, and the box shuts
+# down. A warm box still runs, so the vCPU quota and max_instances count it.
+
+# On the box, after a command job: waits up to warm_s for the next job,
+# and runs it. The job J has warm_s.
+proc jcode::cloud::WarmWait {store job dir j} {
+    set warm [expr {[dict exists $j warm_s] ? [dict get $j warm_s] : 0}]
+    if {![string is integer -strict $warm] || $warm <= 0} return
+    set base [lindex [split $job |] 0]
+    set last [expr {[string first | $job] >= 0 ? [lindex [split $job |] 1] : ""}]
+    set until [expr {[clock seconds] + $warm}]
+    set f $dir.next
+    while {[clock seconds] < $until} {
+        if {![catch {get $store jobs/$base/in/next.txt $f} ok] && $ok} {
+            set n [string trim [jcode::u::slurp $f]]
+            file delete $f
+            if {[regexp {^w[0-9]{1,6}$} $n] && $n ne $last} {
+                # No tree of an earlier job stays for the next one.
+                file delete -force $dir
+                return [worker $store $base|$n $dir]
+            }
+        }
+        after 5000
+    }
+}
+
+proc jcode::cloud::WarmFile {} { file join [Tmp] .. warm.json }
+
+# Runs SCRIPT with the lock of warm.json: the processes of `cloud run`
+# of one state folder share it.
+proc jcode::cloud::WarmLocked {script} {
+    set lock [WarmFile].lock
+    file mkdir $lock
+    for {set i 0} {[catch {exec mkdir $lock/held 2>@1}]} {incr i} {
+        if {$i > 100} { file delete -force $lock/held; break }
+        after 100
+    }
+    try { uplevel 1 $script } finally { file delete -force $lock/held }
+}
+
+proc jcode::cloud::WarmRead {} {
+    set f [WarmFile]
+    if {![file exists $f]} { return {} }
+    if {[catch {jcode::u::parse [jcode::u::slurp $f]} w]} { return {} }
+    return $w
+}
+
+proc jcode::cloud::WarmSave {w} {
+    jcode::u::spit [WarmFile] [ztcl::json object {*}[concat {*}[lmap {k v} $w {
+        list $k [jcode::u::jo prefix [jcode::u::js [dict get $v prefix]] type [jcode::u::js [dict get $v type]] \
+            market [jcode::u::js [dict get $v market]] deadline [jcode::u::jn [dict get $v deadline]] \
+            name [jcode::u::js [dict get $v name]] free [jcode::u::jn [dict get $v free]] seq [jcode::u::jn [dict get $v seq]]]
+    }]]] 0o600
+}
+
+# Takes the warm box of the job of the options O, or gives "": a box of
+# the same name and a type of the job, free for less than warm_s less a
+# margin (so it does not shut down under the job), that runs, with half the
+# time limit of the job before its deadline. The box leaves warm.json.
+proc jcode::cloud::WarmClaim {o} {
+    variable conf
+    set warm [dict get $conf warm_s]
+    if {$warm <= 0 || ![dict exists $o name] || [dict get $o name] eq ""} { return "" }
+    set types [expr {[dict exists $o instance_type] && [dict get $o instance_type] ne "" ? [dict get $o instance_type] : [dict get $conf instance_type]}]
+    set limit [expr {[dict exists $o limit_s] && [dict get $o limit_s] ne "" ? [dict get $o limit_s] : [dict get $conf limit_s]}]
+    set now [clock seconds]
+    # The list of instances first: no catch or try spans a yield.
+    set live [lmap i [instances] { dict get $i id }]
+    WarmLocked {
+        set w [WarmRead]
+        set got ""
+        dict for {id b} $w {
+            if {$id ni $live || [dict get $b free] + $warm - min(90, $warm / 3) < $now} { dict unset w $id; continue }
+            if {$got ne "" || [dict get $b name] ne [dict get $o name] || [dict get $b type] ni $types} continue
+            if {[dict get $b deadline] - $now < $limit / 2} continue
+            set got [dict replace $b id $id seq [expr {[dict get $b seq] + 1}]]
+            dict unset w $id
+        }
+        WarmSave $w
+    }
+    return $got
+}
+
+# Puts the box of the job C (a dict of begin) in warm.json for the jobs
+# of NAME.
+proc jcode::cloud::WarmAdd {c name} {
+    set inst [dict get $c instance]
+    set job [dict get $c job]
+    set prefix [lindex [split $job |] 0]
+    set seq [expr {[regexp {\|w([0-9]+)$} $job -> n] ? $n : 0}]
+    WarmLocked {
+        set w [WarmRead]
+        dict set w $inst [dict create prefix $prefix type [dict get $c instance_type] market [dict get $c market] \
+            deadline [dict get $c deadline] name $name free [clock seconds] seq $seq]
+        WarmSave $w
+    }
 }
 
 # Each 2 s: read the inbox and the controls of the daemon, and put the

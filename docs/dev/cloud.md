@@ -52,6 +52,7 @@ The ids of the account, the bucket, the subnet, and the group go only in the con
 | `prices_on_demand` | `c7a.8xlarge 1.642` and the defaults of `prices` | USD for each hour of an on-demand instance. The daily limit uses this price for a job that can run on demand. |
 | `spot_vcpu` | the Service Quota | The Spot vCPU quota. With no value, jcode reads the quota L-34B43A08 once. Before a Spot launch, jcode adds the vCPU of its running Spot instances: a launch past the quota is not tried. Other Spot instances of the account also count against the quota: then set `spot_vcpu` below it. |
 | `spot_reserve` | 4 | The vCPU of the Spot quota that the jobs of this state folder leave free, for example for the gate. The state folder of the gate sets 0. |
+| `warm_s` | 0 | The seconds that the box of `jcode cloud run --name NAME` stays up after its job. The next job of the same NAME and a type of the job takes the warm box: no new instance, no new start. The worker deletes the tree of the last job first. With no next job in `warm_s`, the box shuts down. A warm box counts in the Spot quota and in `max_instances`. The daemon keeps the warm boxes in `warm.json` of the state folder. |
 
 An instance type with a `g` after its generation (`c7g`, `t4g`) is arm64; another is x86_64, and gets the x86_64 image and the x86_64 file of ztcl. Then `ztcl_sha256` is a dict: `aarch64 SHA x86_64 SHA`.
 

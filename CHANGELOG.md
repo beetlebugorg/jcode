@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Warm boxes for `jcode cloud run`: with `warm_s` in the config, the box of a job with `--name NAME` stays up for `warm_s` after the job. The next job of the same name and a type of the job runs on it, with no new launch. The worker deletes the tree of the last job before the next one. A warm box counts in the Spot quota and in `max_instances`.
 - `jcode coordinate --dir D [--every S] [--send CMD] [--once]`: runs `./dev coord tick` in D each S seconds, with no model and no daemon. A `send` line goes to CMD with the worker and the text; a `wake` line is printed.
 - Fixed: `write_file` and `edit_file` keep the mode of a file in Tcl 9. The mode went through `expr`, which reads 00644 as the decimal 644 in Tcl 9, so the file got the mode 01204 and an agent could not read it.
 - The provider `openai:HOST:PORT`: a server with the chat completions API of OpenAI on plain HTTP, such as llama.cpp's `llama-server` on the local machine. The request and the reply are converted from and to the Converse form.
