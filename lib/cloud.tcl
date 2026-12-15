@@ -1485,7 +1485,9 @@ proc jcode::cloud::worker {store job dir} {
 # and runs it. The job J has warm_s.
 proc jcode::cloud::WarmWait {store job dir j} {
     set warm [expr {[dict exists $j warm_s] ? [dict get $j warm_s] : 0}]
-    if {![string is integer -strict $warm] || $warm <= 0} return
+    # An older ztcl parses a JSON number as a double, such as 30.0.
+    if {![string is double -strict $warm] || $warm <= 0} return
+    set warm [expr {int($warm)}]
     set base [lindex [split $job |] 0]
     set last [expr {[string first | $job] >= 0 ? [lindex [split $job |] 1] : ""}]
     set until [expr {[clock seconds] + $warm}]
@@ -1553,7 +1555,7 @@ proc jcode::cloud::WarmClaim {o} {
             if {$id ni $live || [dict get $b free] + $warm - min(90, $warm / 3) < $now} { dict unset w $id; continue }
             if {$got ne "" || [dict get $b name] ne [dict get $o name] || [dict get $b type] ni $types} continue
             if {[dict get $b deadline] - $now < $limit / 2} continue
-            set got [dict replace $b id $id seq [expr {[dict get $b seq] + 1}]]
+            set got [dict replace $b id $id seq [expr {int([dict get $b seq]) + 1}]]
             dict unset w $id
         }
         WarmSave $w

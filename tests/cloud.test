@@ -162,7 +162,14 @@ test cloud-9 {cloud run: one command with no model, its log, its exit code, its 
 catch {exec kill $::cpid}
 set jcode::cloud::conf ""
 
-test cloud-warm {cloud run with warm_s: the next job of the same name takes the warm box, with no tree of the job before it; another name gets a new box} -constraints linux -body {
+# The fake box of a job is a background process of `jcode cloud run`. A
+# ztcl before 1.0.0-beta.20 (as beta.8) ends such a process when the
+# command exits, so no fake box stays warm for the next job.
+set t [file join [tmpdir cwprobe] p.tcl]
+jcode::u::spit $t "puts \[exec sleep 3 &\]"
+set ::have(childOutlives) [expr {![catch {exec $::ztcl --allow exec,channels,file --tclsh $t} cp] && ![catch {exec kill -0 [string trim $cp]}]}]
+
+test cloud-warm {cloud run with warm_s: the next job of the same name takes the warm box, with no tree of the job before it; another name gets a new box} -constraints {linux childOutlives} -body {
     set st [tmpdir cwst]
     set store [tmpdir cwstore]
     jcode::u::spit $st/config.json [jcode::u::jo isolation [jcode::u::js none] cloud [jcode::u::jo driver [jcode::u::js fake] \
